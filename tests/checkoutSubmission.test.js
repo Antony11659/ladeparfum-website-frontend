@@ -33,11 +33,27 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
       const timeout = AbortSignal.timeout.bind(AbortSignal)
       AbortSignal.timeout = (ms) => timeout(ms === 30000 ? 100 : ms)
     })
+    if (options.clientTimeout) await page.addInitScript(() => {
+      const timeout = AbortSignal.timeout.bind(AbortSignal)
+      AbortSignal.timeout = (ms) => timeout(ms === 12000 ? 400 : ms)
+    })
+    if (options.ignoreClientAbort) await page.addInitScript(() => {
+      const fetchWithSignal = window.fetch.bind(window)
+      window.clientAborts = 0
+      window.fetch = (url, init) => {
+        if (!String(url).endsWith('/check-client')) return fetchWithSignal(url, init)
+        const { signal, ...request } = init
+        signal.addEventListener('abort', () => { window.clientAborts += 1 }, { once: true })
+        return fetchWithSignal(url, request)
+      }
+    })
     const orders = []
     const unexpected = []
     const errors = []
+    const clientChecks = []
     let orderReply = (route) => route.fulfill({ status: 201, json: success })
     let promoReply = (route) => route.fulfill({ json: { success: true, pricingMode: 'discount' } })
+    let clientReply = (route) => route.fulfill({ json: { success: true, canBeDelivered: true } })
     page.on('pageerror', (error) => errors.push(error.message))
     await page.route('**/*', async (route) => {
       const request = route.request()
@@ -50,8 +66,14 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
       }
       if (url.pathname === '/perfumes/') return route.fulfill({ json: [{ id: 1, name: 'Fixture', gender: 'U', brand: { name: 'Fixture' }, images: [], variants: [{ id: 1, volume_ml: 10 }] }] })
       if (url.pathname === '/prices/') return route.fulfill({ json: [{ volume_ml: 10, website_price: 1000, discount_price: 800 }] })
+      if (request.resourceType() === 'image' && url.hostname === 's3.twcstorage.ru' && url.pathname.endsWith('/LaDeParfum/Bottles/10.png')) {
+        return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' })
+      }
       if (url.pathname === '/promo/activate') return promoReply(route)
-      if (url.pathname.endsWith('/check-client')) return route.fulfill({ json: { success: true, canBeDelivered: true } })
+      if (url.pathname.endsWith('/check-client')) {
+        clientChecks.push(request.postDataJSON())
+        return clientReply(route)
+      }
       if (url.pathname.endsWith('/address-suggestions')) return route.fulfill({ json: { success: true, suggestions: [{ address: 'Fixture address', city: 'Fixture city', latitude: 55.7, longitude: 37.6 }] } })
       if (url.pathname.endsWith('/verify-pvz')) return route.fulfill({ json: { success: true, found: true, point: { deliveryPointId: 123, name: 'Fixture PVZ', address: 'Fixture pickup' } } })
       if (url.pathname.endsWith('/checkout')) return route.fulfill({ json: { success: true, available: true, delivery: { customerDeliveryPrice: 50 } } })
@@ -80,7 +102,6 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
       await page.getByLabel('Ваше имя', { exact: true }).fill('Fixture')
       await page.getByLabel('Телефон', { exact: true }).fill('89991234567')
       await page.getByLabel('Комментарий к заказу (необязательно)', { exact: true }).fill('Comment')
-      await page.getByRole('button', { name: 'ПЕРЕЙТИ К ДОСТАВКЕ', exact: true }).click()
       await page.getByLabel('Адрес для поиска пункта выдачи').fill('Fi')
       await page.getByRole('button', { name: 'Fixture address', exact: true }).click()
       await page.getByRole('button', { name: 'НАЙТИ ПУНКТ ВЫДАЧИ', exact: true }).click()
@@ -92,7 +113,7 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
       assert.notEqual(await page.evaluate((key) => localStorage.getItem(key), cartKey), '[]')
     }
     t.after(() => { assert.deepEqual(errors, []); assert.deepEqual(unexpected, []) })
-    return { page, orders, button, recovery, ready, confirmPickup, preserved, reply: (fn) => { orderReply = fn }, promoReply: (fn) => { promoReply = fn } }
+    return { page, orders, button, recovery, ready, confirmPickup, preserved, clientChecks, clientReply: (fn) => { clientReply = fn }, reply: (fn) => { orderReply = fn }, promoReply: (fn) => { promoReply = fn } }
   }
 
   await t.test('success uses trusted backend total, clears matching attempt/cart, remains visible', async () => {
@@ -259,6 +280,83 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     assert.equal(await f.recovery.count(), 0)
     assert.equal(f.orders.length, 0)
     assert.equal(await f.page.evaluate((key) => localStorage.getItem(key), storageKey), '{broken')
+  })
+
+  await t.test('automatic verification ignores invalid input, debounces typing and ignores formatting blur', async () => {
+    const f = await fixture()
+    const name = f.page.getByLabel('Ваше имя', { exact: true })
+    const phone = f.page.getByLabel('Телефон', { exact: true })
+    const address = f.page.getByLabel('Адрес для поиска пункта выдачи')
+    for (const width of [320, 1440]) {
+      await f.page.setViewportSize({ width, height: 760 })
+      assert.equal(await address.isVisible(), true)
+      assert.equal(await address.isDisabled(), true)
+      assert.equal(await f.page.evaluate(() => document.documentElement.scrollWidth), width)
+    }
+    assert.equal(await f.page.getByRole('button', { name: 'ПЕРЕЙТИ К ДОСТАВКЕ' }).count(), 0)
+    await phone.fill('89991234567')
+    await f.page.waitForTimeout(450)
+    await name.fill('Fixture')
+    await phone.fill('8999')
+    await f.page.waitForTimeout(450)
+    assert.deepEqual(f.clientChecks, [])
+    await phone.pressSequentially('1234567')
+    const verified = f.page.getByText('Контактные данные проверены. Выберите пункт выдачи Ozon.')
+    await verified.waitFor()
+    assert.deepEqual(f.clientChecks, [{ phone: '+79991234567' }])
+    await phone.blur()
+    assert.equal(await phone.inputValue(), '+79991234567')
+    await f.page.waitForTimeout(450)
+    assert.equal(f.clientChecks.length, 1)
+    assert.equal(await address.isEnabled(), true)
+    assert.equal(await f.button.isDisabled(), true)
+  })
+
+  await t.test('obsolete verification is canceled and a late response cannot verify a number changed away and back', async () => {
+    const f = await fixture({ ignoreClientAbort: true })
+    const phone = f.page.getByLabel('Телефон', { exact: true })
+    const address = f.page.getByLabel('Адрес для поиска пункта выдачи')
+    const loading = f.page.getByText('Проверяем доступность доставки Ozon…', { exact: true })
+    const pending = []
+    f.clientReply((route) => { pending.push(route) })
+    await f.page.getByLabel('Ваше имя', { exact: true }).fill('Fixture')
+    const nextCheck = () => f.page.waitForRequest((request) => request.url().endsWith('/check-client'))
+    await Promise.all([nextCheck(), phone.fill('89991234567')])
+    await loading.waitFor()
+    await phone.fill('89991234568')
+    await Promise.all([nextCheck(), phone.fill('89991234567')])
+    await loading.waitFor()
+    assert.equal(await f.page.evaluate(() => window.clientAborts), 1)
+    const late = f.page.waitForResponse((response) => response.url().endsWith('/check-client'))
+    await pending[0].fulfill({ json: { success: true, canBeDelivered: true } })
+    await (await late).finished()
+    assert.equal(await address.isDisabled(), true)
+    await pending[1].fulfill({ json: { success: true, canBeDelivered: false } })
+    await f.page.getByText('Доставка Ozon для этого номера недоступна.', { exact: false }).waitFor()
+    assert.equal(await address.isDisabled(), true)
+    assert.equal(await f.button.isDisabled(), true)
+    await Promise.all([nextCheck(), phone.fill('89991234568')])
+    await loading.waitFor()
+    await f.page.getByRole('link', { name: 'Вернуться в корзину' }).click()
+    await f.page.waitForURL('**/cart')
+    await f.page.waitForFunction(() => window.clientAborts >= 2)
+    await pending[2].fulfill({ json: { success: true, canBeDelivered: true } })
+    assert.equal(f.orders.length, 0)
+  })
+
+  await t.test('verification timeout allows manual retry of the same contact details', async () => {
+    const f = await fixture({ clientTimeout: true })
+    let held
+    f.clientReply((route) => { held = route })
+    await f.page.getByLabel('Ваше имя', { exact: true }).fill('Fixture')
+    await f.page.getByLabel('Телефон', { exact: true }).fill('89991234567')
+    await f.page.getByText('Время ожидания истекло. Повторите попытку.').waitFor()
+    assert.equal(await f.page.getByLabel('Адрес для поиска пункта выдачи').isDisabled(), true)
+    await held.abort()
+    f.clientReply((route) => route.fulfill({ json: { success: true, canBeDelivered: true } }))
+    await f.page.getByRole('button', { name: 'Повторить проверку', exact: true }).click()
+    await f.page.getByText('Контактные данные проверены. Выберите пункт выдачи Ozon.').waitFor()
+    assert.deepEqual(f.clientChecks, [{ phone: '+79991234567' }, { phone: '+79991234567' }])
   })
 
   await t.test('phone/address changes invalidate readiness and unresolved cart cannot submit', async () => {

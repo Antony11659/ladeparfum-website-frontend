@@ -41,8 +41,9 @@ function Checkout() {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [comment, setComment] = useState('')
-  const [submitted, setSubmitted] = useState(false)
+  const [contactTouched, setContactTouched] = useState({})
   const [client, setClient] = useState(idle)
+  const [clientAttempt, setClientAttempt] = useState(0)
   const [address, setAddress] = useState('')
   const [city, setCity] = useState('')
   const [deliverySubmitted, setDeliverySubmitted] = useState(false)
@@ -61,13 +62,14 @@ function Checkout() {
   const promoTransition = useRef(false)
   const generation = useRef(0)
   const operations = useRef(new Set())
+  const contactName = name.trim()
   const phoneValue = normalizeRussianPhone(phone)
   const hasItems = cartItems.length > 0
   const lines = data.status === 'success' ? resolveCartLines(cartItems, data.perfumes, data.prices, pricingMode) : []
   const totals = calculateCartTotals(lines)
   const pricingKey = JSON.stringify([cartItems, pricingMode, totals?.total, city, promo.activeCode, promo.validationStatus, promo.revision])
   const delivery = estimate.status === 'success' && estimate.key === pricingKey ? estimate.delivery : null
-  const eligible = client.status === 'success' && client.phone === phoneValue && Boolean(name.trim())
+  const eligible = client.status === 'success' && client.phone === phoneValue && client.name === contactName
   const submitting = orderState.status === 'loading'
   const promoReady = (promo.validationStatus === 'success' && Boolean(promo.activeCode) && pricingMode === 'discount')
     || (['idle', 'invalid'].includes(promo.validationStatus) && !promo.activeCode && pricingMode === 'website')
@@ -114,6 +116,36 @@ function Checkout() {
   }, [hasItems, attempt])
 
   useEffect(() => {
+    if (!hasItems || !contactName || !phoneValue || !deliveryConfigured) return
+    const version = generation.current
+    const active = operations.current
+    const controller = new AbortController()
+    active.add(controller)
+    const isCurrent = () => !controller.signal.aborted && version === generation.current
+    const timer = setTimeout(async () => {
+      if (!isCurrent()) return
+      setClient({ status: 'loading' })
+      try {
+        const result = await deliveryRequest('check-client', { phone: phoneValue }, controller.signal)
+        if (isCurrent()) {
+          setClient(result.canBeDelivered === true
+            ? { status: 'success', phone: phoneValue, name: contactName }
+            : { status: 'ineligible' })
+        }
+      } catch (error) {
+        if (isCurrent()) setClient({ status: 'error', message: error.message })
+      } finally {
+        active.delete(controller)
+      }
+    }, 400)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+      active.delete(controller)
+    }
+  }, [hasItems, contactName, phoneValue, clientAttempt])
+
+  useEffect(() => {
     if (!eligible || selected || address.trim().length < 2 || !deliveryConfigured) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
@@ -150,23 +182,16 @@ function Checkout() {
     } finally { operations.current.delete(controller) }
   }
 
-  function checkCustomer(event) {
-    event.preventDefault()
-    setSubmitted(true)
+  function resetCustomerVerification() {
     invalidate()
-    if (!name.trim() || !phoneValue) return
-    run(setClient, async (signal) => {
-      const result = await deliveryRequest('check-client', { phone: phoneValue }, signal)
-      if (result.canBeDelivered !== true) throw new Error('Доставка Ozon для этого номера недоступна. Проверьте номер или попробуйте позже.')
-      return { phone: phoneValue }
-    })
+    setClient(idle)
+    setSuggestions(idle)
+    setClientAttempt((value) => value + 1)
   }
 
   function normalizePhoneOnBlur() {
-    if (!phoneValue || phoneValue === phone) return
-    setPhone(phoneValue)
-    invalidate()
-    setClient(idle)
+    setContactTouched((current) => ({ ...current, phone: true }))
+    if (phoneValue && phoneValue !== phone) setPhone(phoneValue)
   }
 
   function verifyPickup() {
@@ -312,19 +337,33 @@ function Checkout() {
       {storageError && <p className="cart-error" role="alert">Не удалось сохранить корзину в браузере.</p>}
       <fieldset className="checkout-layout checkout-fields" disabled={submitting}><div className="checkout-details">
         <section className="cart-panel"><h2>КОНТАКТНЫЕ ДАННЫЕ</h2>
-          <form onSubmit={checkCustomer} noValidate>
-            <label htmlFor="checkout-name">Ваше имя</label><input id="checkout-name" autoComplete="given-name" required maxLength={100} value={name} aria-invalid={submitted && !name.trim()} onChange={(event) => { setName(event.target.value); invalidate(); setClient(idle) }} />
-            {submitted && !name.trim() && <p className="checkout-field-error" role="alert">Введите ваше имя.</p>}
-            <label htmlFor="checkout-phone">Телефон</label><input id="checkout-phone" type="tel" autoComplete="tel" inputMode="tel" placeholder="+7 (999) 123-45-67" required maxLength={24} value={phone} aria-invalid={submitted && !phoneValue} onBlur={normalizePhoneOnBlur} onChange={(event) => { setPhone(event.target.value); invalidate(); setClient(idle) }} />
-            {submitted && !phoneValue && <p className="checkout-field-error" role="alert">Введите российский номер: +7 или 8 и ещё 10 цифр.</p>}
+          <form onSubmit={(event) => event.preventDefault()} noValidate>
+            <label htmlFor="checkout-name">Ваше имя</label><input id="checkout-name" autoComplete="given-name" required maxLength={100} value={name} aria-invalid={Boolean(contactTouched.name && !contactName)} onBlur={() => setContactTouched((current) => ({ ...current, name: true }))} onChange={(event) => {
+              const value = event.target.value
+              setName(value)
+              if (value.trim() !== contactName) resetCustomerVerification()
+            }} />
+            {contactTouched.name && !contactName && <p className="checkout-field-error" role="alert">Введите ваше имя.</p>}
+            <label htmlFor="checkout-phone">Телефон</label><input id="checkout-phone" type="tel" autoComplete="tel" inputMode="tel" placeholder="+7 (999) 123-45-67" required maxLength={24} value={phone} aria-invalid={Boolean(contactTouched.phone && !phoneValue)} onBlur={normalizePhoneOnBlur} onChange={(event) => {
+              const value = event.target.value
+              setPhone(value)
+              if (normalizeRussianPhone(value) !== phoneValue) resetCustomerVerification()
+            }} />
+            {contactTouched.phone && !phoneValue && <p className="checkout-field-error" role="alert">Введите российский номер: +7 или 8 и ещё 10 цифр.</p>}
             <label htmlFor="checkout-comment">Комментарий к заказу (необязательно)</label><textarea id="checkout-comment" maxLength={2000} rows={3} value={comment} onChange={(event) => setComment(event.target.value)} />
-            <button className="button" disabled={client.status === 'loading'}>ПЕРЕЙТИ К ДОСТАВКЕ</button>
           </form>
-          {stateMessage(client)}
+          {client.status === 'loading' && <p className="checkout-note" role="status">Проверяем доступность доставки Ozon…</p>}
+          {eligible && <p className="checkout-note" role="status">Контактные данные проверены. Выберите пункт выдачи Ozon.</p>}
+          {client.status === 'ineligible' && <p className="cart-error" role="alert">Доставка Ozon для этого номера недоступна. Проверьте номер или попробуйте позже.</p>}
+          {client.status === 'error' && <>
+            {stateMessage(client)}
+            <button type="button" className="cart-text-button" onClick={resetCustomerVerification}>Повторить проверку</button>
+          </>}
           {!deliveryConfigured && <p className="cart-error" role="alert">Сервис доставки пока не настроен. Проверка адреса и стоимости временно недоступна.</p>}
         </section>
         <section className="cart-panel"><h2>ДОСТАВКА OZON</h2>
-          {!eligible ? <p className="checkout-note">Заполните контактные данные и перейдите к доставке.</p> : <>
+          {!eligible && <p className="checkout-note" id="checkout-eligibility-help">Поиск пункта выдачи доступен после проверки имени и телефона.</p>}
+          <fieldset className="checkout-fields" aria-label="Пункт выдачи Ozon" aria-describedby={!eligible ? 'checkout-eligibility-help' : undefined} disabled={!eligible}>
             <label htmlFor="checkout-address">Адрес для поиска пункта выдачи</label>
             <input id="checkout-address" autoComplete="off" value={address} onChange={(event) => { invalidate(); setSelected(null); setSuggestions(idle); setAddress(event.target.value) }} aria-describedby="checkout-address-help" />
             <p id="checkout-address-help" className="checkout-note">Введите не менее двух символов и выберите адрес из списка.</p>
@@ -346,7 +385,7 @@ function Checkout() {
             {stateMessage(estimate)}
             {delivery && <div className="checkout-delivery" role="status"><p>Доставка доступна</p>{Number.isFinite(delivery.estimatedDeliveryDays) && <p>Ориентировочный срок: {delivery.estimatedDeliveryDays} дн.</p>}<p>Стоимость доставки: {formatRubles(delivery.customerDeliveryPrice)}</p></div>}
             {confirmed && estimate.status === 'success' && !delivery && <p role="status">Корзина или промокод изменились. Повторите расчёт доставки.</p>}
-          </>}
+          </fieldset>
         </section>
       </div><aside className="checkout-sidebar">
         <div onClickCapture={markPromoTransition} onSubmitCapture={markPromoTransition}><CartPromo onPricingModeChange={handlePromoChange} /></div>
