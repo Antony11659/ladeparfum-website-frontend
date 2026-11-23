@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { env } from 'node:process'
 import { test } from 'node:test'
 import { validateOzonPaymentUrl } from '../src/services/ozonPaymentUrl.js'
+import { formatRubles } from '../src/services/cartPricing.js'
 
 // Load the actual frontend adapter with only Vite's configuration replaced.
 const source = await readFile(new URL('../src/services/websiteOrdersApi.js', import.meta.url), 'utf8')
@@ -239,7 +240,11 @@ test('checkout payment UI with all browser requests intercepted', {
     },
   }
 
-  async function scenario(subtest, { dist = enabledDist, hasToken = true, outcome = 200, verify = null, statusReplies = [], paymentOverride = {}, storageFailure = null } = {}) {
+  async function scenario(subtest, {
+    dist = enabledDist, hasToken = true, outcome = 200, verify = null, statusReplies = [], paymentOverride = {},
+    storageFailure = null, fresh = false, total = fresh ? 2050 : order.total, retryPayment = false, orderFailure = false,
+    leaveDuring = null, zeroTotal = false, checkLayout = false,
+  } = {}) {
     const context = await browser.newContext({ serviceWorkers: 'block' })
     subtest.after(() => context.close())
     const page = await context.newPage()
@@ -250,15 +255,28 @@ test('checkout payment UI with all browser requests intercepted', {
     const orders = []
     const payments = []
     const statusChecks = []
-    const fixturePayment = { ...payment, ...paymentOverride }
+    const fixturePayment = { ...payment, amount: total, ...paymentOverride }
     let releasePayment
     const holdPayment = new Promise((resolvePayment) => { releasePayment = resolvePayment })
     subtest.after(releasePayment)
+    let releaseOrder
+    const holdOrder = new Promise((resolveOrder) => { releaseOrder = resolveOrder })
+    subtest.after(releaseOrder)
     page.on('console', (message) => logs.push(message.text()))
     page.on('pageerror', (error) => logs.push(error.message))
     page.on('request', (request) => requests.push(request.url()))
-    await page.addInitScript(({ storageKey, attempt, returnKey, storageFailure }) => {
-      localStorage.setItem(storageKey, JSON.stringify(attempt))
+    await page.addInitScript(({ storageKey, attempt, returnKey, storageFailure, fresh, leaveDuring, base }) => {
+      if (fresh) localStorage.setItem('ladeparfum_cart_v1', JSON.stringify(attempt.payload.items))
+      else localStorage.setItem(storageKey, JSON.stringify(attempt))
+      if (leaveDuring === 'order') {
+        const fetchRequest = window.fetch.bind(window)
+        window.fetch = (url, init) => {
+          if (url !== `${base}/orders`) return fetchRequest(url, init)
+          const { signal, ...options } = init
+          signal.addEventListener('abort', () => { window.fixtureOrderAborted = true }, { once: true })
+          return fetchRequest(url, options)
+        }
+      }
       window.fixturePaymentNavigations = []
       window.navigation.addEventListener('navigate', (event) => {
         if (new URL(event.destination.url).hostname !== 'checkout.ozon.ru') return
@@ -277,7 +295,7 @@ test('checkout payment UI with all browser requests intercepted', {
         }
         return setItem.call(this, key, value)
       }
-    }, { storageKey, attempt, returnKey, storageFailure })
+    }, { storageKey, attempt, returnKey, storageFailure, fresh, leaveDuring, base })
     await page.route('**/*', async (route) => {
       const request = route.request()
       const url = new URL(request.url())
@@ -290,13 +308,16 @@ test('checkout payment UI with all browser requests intercepted', {
       }
       if (request.url() === `${base}/orders`) {
         orders.push(request)
-        return route.fulfill({ status: 201, json: { success: true, order, ...(hasToken && { paymentAccessToken: token }) } })
+        if (orderFailure && orders.length === 1) return route.fulfill({ status: 503, json: { success: false } })
+        if (leaveDuring === 'order') await holdOrder
+        return route.fulfill({ status: 201, json: { success: true, order: { ...order, total }, ...(hasToken && { paymentAccessToken: token }) } })
       }
       if (request.url() === `${base}/orders/12/payment`) {
         payments.push(request)
         await holdPayment
-        if (outcome === 'network') return route.abort('failed')
-        return route.fulfill({ status: outcome, json: outcome === 200 ? { success: true, payment: fixturePayment } : { success: false, message: token } })
+        const status = retryPayment && payments.length > 1 ? 200 : outcome
+        if (status === 'network') return route.abort('failed')
+        return route.fulfill({ status, json: status === 200 ? { success: true, payment: fixturePayment } : { success: false, message: token } })
       }
       if (request.url() === `${base}/orders/12/payment-status`) {
         statusChecks.push(request)
@@ -310,24 +331,97 @@ test('checkout payment UI with all browser requests intercepted', {
           ? route.fulfill({ status: reply, json: { success: false, message: token } })
           : route.fulfill({ json: { success: true, orderId: 12, paymentStatus: reply } })
       }
-      if (url.pathname === '/perfumes/' || url.pathname === '/prices/') return route.fulfill({ json: [] })
+      if (url.pathname === '/perfumes/') return route.fulfill({ json: fresh ? [{ id: 1, name: 'Fixture', gender: 'U', brand: { name: 'Fixture' }, images: [], variants: [{ id: 1, volume_ml: 10 }] }] : [] })
+      if (url.pathname === '/prices/') return route.fulfill({ json: fresh ? [{ volume_ml: 10, website_price: zeroTotal ? 0 : 1000, discount_price: 800 }] : [] })
+      if (request.resourceType() === 'image' && url.hostname === 's3.twcstorage.ru' && url.pathname.endsWith('/LaDeParfum/Bottles/10.png')) {
+        return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' })
+      }
+      if (url.pathname.endsWith('/check-client')) return route.fulfill({ json: { success: true, canBeDelivered: true } })
+      if (url.pathname.endsWith('/address-suggestions')) return route.fulfill({ json: { success: true, suggestions: [{ address: 'Address', city: 'City', latitude: 55.7, longitude: 37.6 }] } })
+      if (url.pathname.endsWith('/verify-pvz')) return route.fulfill({ json: { success: true, found: true, point: { deliveryPointId: 123, name: 'Fixture PVZ', address: 'Pickup' } } })
+      if (url.pathname.endsWith('/delivery/checkout')) return route.fulfill({ json: { success: true, available: true, delivery: { customerDeliveryPrice: zeroTotal ? 0 : 50 } } })
       unexpected.push(url.pathname)
       return route.abort()
     })
 
     await page.goto(checkoutUrl)
-    await page.getByRole('button', { name: 'ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС' }).click()
+    const recovery = page.getByRole('button', { name: 'ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС' })
+    const automatic = fresh && dist === enabledDist && hasToken && !orderFailure && formatRubles(total) === formatRubles(2050)
+    const paymentSent = () => page.waitForRequest(`${base}/orders/12/payment`)
+    let firstPayment
+    if (fresh) {
+      const pendingPay = page.getByRole('button', { name: 'Оплатить', exact: true })
+      if (dist === enabledDist) assert.equal(await pendingPay.isDisabled(), true)
+      await page.getByLabel('Ваше имя', { exact: true }).fill('Fixture')
+      await page.getByLabel('Телефон', { exact: true }).fill('89991234567')
+      await page.getByLabel('Адрес для поиска пункта выдачи').fill('Ad')
+      await page.getByRole('button', { name: 'Address', exact: true }).click()
+      await page.getByText('Доставка доступна', { exact: true }).waitFor()
+      if (zeroTotal) {
+        assert.equal(await pendingPay.isDisabled(), true)
+        assert.equal(await page.getByRole('button', { name: /^Оплатить .+₽$/ }).count(), 0)
+        assert.equal(orders.length, 0)
+        assert.equal(payments.length, 0)
+        return
+      }
+      const action = page.getByRole('button', { name: dist === enabledDist ? `Оплатить ${formatRubles(2050)}` : 'ПОДТВЕРДИТЬ ЗАКАЗ', exact: true })
+      if (checkLayout) {
+        for (const width of [320, 1440]) {
+          await page.setViewportSize({ width, height: 760 })
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+          const box = await action.boundingBox()
+          assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.height >= 48)
+        }
+      }
+      if (automatic && leaveDuring !== 'order') firstPayment = paymentSent()
+      const orderSent = page.waitForRequest(`${base}/orders`)
+      await action.evaluate((button) => { button.click(); button.click() })
+      await orderSent
+      if (leaveDuring) {
+        if (leaveDuring === 'payment') await firstPayment
+        const pendingUrl = `${base}/orders${leaveDuring === 'payment' ? '/12/payment' : ''}`
+        const response = page.waitForResponse(pendingUrl)
+        await page.locator('header a[href="/cart"]').click()
+        await page.waitForURL('**/cart')
+        if (leaveDuring === 'order') {
+          assert.equal(await page.evaluate(() => window.fixtureOrderAborted), true)
+          assert.ok(await page.evaluate((key) => localStorage.getItem(key), storageKey))
+          releaseOrder()
+        } else releasePayment()
+        await (await response).finished()
+        assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), returnKey), null)
+        assert.deepEqual(await page.evaluate(() => window.fixturePaymentNavigations), [])
+        assert.equal(orders.length, 1)
+        assert.equal(payments.length, leaveDuring === 'payment' ? 1 : 0)
+        assert.deepEqual(unexpected, [])
+        return
+      }
+      if (orderFailure) {
+        await page.getByText('Результат создания заказа неизвестен:', { exact: false }).waitFor()
+        assert.equal(payments.length, 0)
+        const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey)
+        assert.equal(saved.idempotencyKey, orders[0].headers()['idempotency-key'])
+        assert.equal(JSON.stringify(saved.payload), orders[0].postData())
+        await recovery.click()
+      }
+    } else {
+      await recovery.click()
+    }
     const confirmation = page.getByRole('heading', { name: 'Заказ № WEB-FIXTURE создан' })
     await confirmation.waitFor()
-    const pay = page.getByRole('button', { name: 'ПЕРЕЙТИ К ОПЛАТЕ' })
+    const pay = page.getByRole('button', { name: `Оплатить ${formatRubles(total)}`, exact: true })
     const canPay = dist === enabledDist && hasToken
     const wrongOrder = fixturePayment.orderId !== order.id
     const invalidLink = !validateOzonPaymentUrl(fixturePayment.payLink)
-    const shouldNavigate = canPay && outcome === 200 && !wrongOrder && !invalidLink && !storageFailure
+    const shouldNavigate = canPay && (outcome === 200 || retryPayment) && !wrongOrder && !invalidLink && !storageFailure
     if (canPay) {
-      const request = page.waitForRequest(`${base}/orders/12/payment`)
-      await pay.evaluate((button) => { button.click(); button.click() })
-      const sent = await request
+      if (!firstPayment) {
+        assert.equal(payments.length, 0)
+        if (fresh && !orderFailure) await page.getByText('Итоговая сумма изменилась. Подтвердите оплату по новой сумме.').waitFor()
+        firstPayment = paymentSent()
+        await pay.evaluate((button) => { button.click(); button.click() })
+      }
+      const sent = await firstPayment
       assert.equal(sent.method(), 'POST')
       assert.equal(sent.headers()['x-website-payment-token'], token)
       assert.equal(sent.headers()['idempotency-key'], undefined)
@@ -346,6 +440,11 @@ test('checkout payment UI with all browser requests intercepted', {
         network: 'Результат подготовки оплаты неизвестен.',
       }[outcome]
       await page.getByText(message, { exact: true }).waitFor()
+      if (retryPayment) {
+        assert.equal(await confirmation.isVisible(), true)
+        await pay.click()
+        await page.getByText('Оплата подготовлена.', { exact: true }).waitFor()
+      }
       if (outcome === 200) {
         assert.equal(await pay.isDisabled(), true)
         await pay.evaluate((button) => button.click())
@@ -353,10 +452,18 @@ test('checkout payment UI with all browser requests intercepted', {
     } else {
       assert.equal(await pay.count(), 0)
     }
-    assert.equal(payments.length, canPay ? 1 : 0)
-    assert.equal(orders.length, 1)
-    assert.equal(orders[0].headers()['idempotency-key'], attempt.idempotencyKey)
-    assert.equal(orders[0].postData(), JSON.stringify(attempt.payload))
+    const orderCount = orderFailure ? 2 : 1
+    const paymentCount = canPay ? (retryPayment ? 2 : 1) : 0
+    assert.equal(payments.length, paymentCount)
+    assert.equal(orders.length, orderCount)
+    if (!fresh) {
+      assert.equal(orders[0].headers()['idempotency-key'], attempt.idempotencyKey)
+      assert.equal(orders[0].postData(), JSON.stringify(attempt.payload))
+    }
+    if (orderFailure) {
+      assert.equal(orders[1].headers()['idempotency-key'], orders[0].headers()['idempotency-key'])
+      assert.equal(orders[1].postData(), orders[0].postData())
+    }
     assert.equal(await confirmation.isVisible(), true)
     assert.equal(await page.getByText('Заказ ещё не оплачен.').isVisible(), true)
     assert.equal(page.url(), checkoutUrl)
@@ -376,8 +483,8 @@ test('checkout payment UI with all browser requests intercepted', {
     }
     if (verify) await verify({ page, statusChecks })
     assert.equal(statusReplies.length, 0)
-    assert.equal(orders.length, 1)
-    assert.equal(payments.length, canPay ? 1 : 0)
+    assert.equal(orders.length, orderCount)
+    assert.equal(payments.length, paymentCount)
     for (const request of statusChecks) {
       assert.equal(request.method(), 'GET')
       assert.equal(request.headers()['x-website-payment-token'], token)
@@ -392,6 +499,21 @@ test('checkout payment UI with all browser requests intercepted', {
 
   await t.test('disabled flag with a token', (subtest) => scenario(subtest, { dist: disabledDist }))
   await t.test('enabled flag without a token', (subtest) => scenario(subtest, { hasToken: false }))
+  for (const [name, options] of [
+    ['one click creates and pays once, with the displayed total at mobile and desktop widths', { checkLayout: true, total: 2050.0000000001 }],
+    ['a one-kopeck change requires new approval for the same order', { total: 2050.01 }],
+    ['disabled payment keeps order-only submission', { dist: disabledDist }],
+    ['an order without a payment token stays unpaid', { hasToken: false }],
+    ['a zero total does not expose a payable amount', { zeroTotal: true }],
+    ['uncertain order creation preserves explicit recovery and does not start payment', { orderFailure: true }],
+    ['failed payment can be retried for the existing unpaid order', { outcome: 503, retryPayment: true }],
+    ['an invalid Ozon URL blocks navigation', { paymentOverride: { payLink: 'https://checkout.ozon.ru.example.com/private-fixture' } }],
+    ['return context failure blocks navigation', { storageFailure: 'throw' }],
+    ['leaving during order creation prevents a late payment handoff', { leaveDuring: 'order' }],
+    ['leaving during payment initialization prevents a late redirect', { leaveDuring: 'payment' }],
+  ]) {
+    await t.test(name, (subtest) => scenario(subtest, { fresh: true, ...options }))
+  }
   for (const outcome of [200, 401, 403, 409, 503, 'network']) {
     await t.test(`payment outcome ${outcome}`, (subtest) => scenario(subtest, { outcome }))
   }

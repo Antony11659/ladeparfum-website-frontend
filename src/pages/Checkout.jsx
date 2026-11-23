@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useCart } from '../context/cartContext.js'
 import CartPromo from '../components/CartPromo.jsx'
@@ -15,6 +15,7 @@ import './Checkout.css'
 
 const idle = { status: 'idle' }
 const validCoordinates = (value) => typeof value?.latitude === 'number' && Number.isFinite(value.latitude) && Math.abs(value.latitude) <= 90 && typeof value.longitude === 'number' && Number.isFinite(value.longitude) && Math.abs(value.longitude) <= 180
+const validPaymentTotal = (total) => Number.isFinite(total) && total >= 0.005 && Number.isSafeInteger(Math.round(total * 100))
 
 async function verifyPickup({ latitude, longitude }, signal) {
   const result = await deliveryRequest('verify-pvz', { latitude, longitude }, signal)
@@ -114,6 +115,7 @@ function Checkout() {
   const paymentLock = useRef(false)
   const submissionLock = useRef(false)
   const orderController = useRef(null)
+  const checkoutLifetime = useRef(null)
   const promoTransition = useRef(false)
   const generation = useRef(0)
   const operations = useRef(new Set())
@@ -138,6 +140,8 @@ function Checkout() {
     : null
   const [estimate, retryEstimate] = useDeliveryPhase(estimateKey, estimateDelivery, 0, operations, generation)
   const delivery = estimate.status === 'success' ? estimate.delivery : null
+  const preliminaryTotal = totals && delivery ? totals.total + delivery.customerDeliveryPrice : null
+  const payableTotal = validPaymentTotal(preliminaryTotal)
   const checkoutReady = Boolean(hasItems && data.status === 'success' && totals && lines.length === cartItems.length
     && cartItems.every((item) => Number.isSafeInteger(item.variantId) && item.variantId > 0 && Number.isSafeInteger(item.quantity) && item.quantity > 0)
     && eligible && cityValue && address.trim() && selected && pickup.status === 'success' && delivery
@@ -164,11 +168,18 @@ function Checkout() {
     setPromo((current) => ({ pricingMode: 'website', activeCode: null, validationStatus: 'loading', revision: current.revision + 1 }))
   }
 
-  useEffect(() => {
-    window.scrollTo(0, 0)
+  useLayoutEffect(() => {
+    const lifetime = new AbortController()
+    checkoutLifetime.current = lifetime
     const active = operations.current
-    return () => { active.forEach((controller) => controller.abort()); orderController.current?.abort() }
+    return () => {
+      lifetime.abort()
+      active.forEach((controller) => controller.abort())
+      orderController.current?.abort()
+    }
   }, [])
+
+  useEffect(() => { window.scrollTo(0, 0) }, [])
 
   useEffect(() => {
     if (!hasItems) return
@@ -247,11 +258,17 @@ function Checkout() {
   async function submitOrder(recoverOriginal = false) {
     // React state updates alone do not prevent two clicks in the same tick.
     if (submissionLock.current || orderState.status === 'success') return
-    if (!recoverOriginal && (!checkoutReady || promoTransition.current || estimate.version !== generation.current)) return
+    if (!recoverOriginal && (!checkoutReady || promoTransition.current || estimate.version !== generation.current
+      || (WEBSITE_OZON_PAY_ENABLED && !payableTotal))) return
     if (pending.status !== 'ready') return
+    const lifetime = checkoutLifetime.current
+    if (!lifetime || lifetime.signal.aborted) return
+    const approvedAmount = !recoverOriginal && WEBSITE_OZON_PAY_ENABLED ? formatRubles(preliminaryTotal) : null
     submissionLock.current = true
-    let saved
+    let confirmation
+    let amountChanged
     try {
+      let saved
       if (recoverOriginal) {
         // Recovery deliberately ignores the current form/cart. Never create a
         // replacement key if the saved attempt disappeared or changed.
@@ -271,42 +288,52 @@ function Checkout() {
       const controller = new AbortController()
       orderController.current = controller
       // The helper has persisted the exact payload and UUID before this call.
-      const confirmation = await createWebsiteOrder({ payload: saved.payload, idempotencyKey: saved.idempotencyKey, signal: controller.signal })
+      confirmation = await createWebsiteOrder({ payload: saved.payload, idempotencyKey: saved.idempotencyKey, signal: controller.signal })
+      if (controller.signal.aborted || lifetime.signal.aborted) return
+      amountChanged = approvedAmount !== null && formatRubles(confirmation.order.total) !== approvedAmount
       let cleanupWarning = false
       try {
         if (!clearCheckoutAttempt(saved.idempotencyKey)) cleanupWarning = true
       } catch { cleanupWarning = true }
       clearCart()
       setPending({ status: 'ready', attempt: null })
-      setOrderState({ status: 'success', ...confirmation, cleanupWarning })
+      setOrderState({ status: 'success', ...confirmation, cleanupWarning, amountChanged })
       // Keep the synchronous lock after success, including cart clearing.
     } catch (error) {
+      if (lifetime.signal.aborted) return
       setPending(recoverAttempt())
       setOrderState({ status: 'error', message: orderErrorMessage(error), retryAfter: error.retryAfter })
       submissionLock.current = false
+      return
     } finally { orderController.current = null }
+    if (approvedAmount !== null && !amountChanged) await initializePayment(confirmation)
   }
 
-  const canPay = WEBSITE_OZON_PAY_ENABLED && orderState.status === 'success' && Boolean(orderState.paymentAccessToken)
+  const canPay = WEBSITE_OZON_PAY_ENABLED && orderState.status === 'success'
+    && Boolean(orderState.paymentAccessToken) && validPaymentTotal(orderState.order.total)
 
-  async function initializePayment() {
-    if (!canPay || paymentLock.current || paymentState.status === 'success') return
+  async function initializePayment({ order, paymentAccessToken }) {
+    const lifetime = checkoutLifetime.current
+    if (!WEBSITE_OZON_PAY_ENABLED || !paymentAccessToken || !validPaymentTotal(order.total)
+      || !lifetime || lifetime.signal.aborted || paymentLock.current) return
     paymentLock.current = true
     setPaymentState({ status: 'loading' })
     const context = {
-      orderId: orderState.order.id,
-      paymentAccessToken: orderState.paymentAccessToken,
+      orderId: order.id,
+      paymentAccessToken,
     }
     let payment
     try {
       payment = await createWebsitePayment(context)
     } catch (error) {
+      if (lifetime.signal.aborted) return
       const initialized = error.kind === 'invalid_response' && error.status === 200
       if (!initialized) paymentLock.current = false
       setPaymentState({ status: initialized ? 'blocked' : 'error', message: error.message })
       return
     }
 
+    if (lifetime.signal.aborted) return
     // A payment was initialized. Do not send another initialization request
     // if validation, storage or navigation fails afterward.
     const destination = validateOzonPaymentUrl(payment.payLink)
@@ -335,7 +362,8 @@ function Checkout() {
       <p>Итого: {formatRubles(orderState.order.total)}</p>
       <p>Заказ ещё не оплачен.</p>
       {canPay && <>
-        <button type="button" className="button" disabled={['loading', 'success', 'blocked'].includes(paymentState.status)} onClick={initializePayment}>ПЕРЕЙТИ К ОПЛАТЕ</button>
+        {orderState.amountChanged && paymentState.status === 'idle' && <p>Итоговая сумма изменилась. Подтвердите оплату по новой сумме.</p>}
+        <button type="button" className="button" disabled={['loading', 'success', 'blocked'].includes(paymentState.status)} onClick={() => initializePayment(orderState)}>Оплатить {formatRubles(orderState.order.total)}</button>
         {paymentState.status === 'loading' && <p>Подготавливаем оплату…</p>}
         {paymentState.status === 'success' && <p>Оплата подготовлена.</p>}
         {(paymentState.status === 'success' || paymentState.canCheck)
@@ -424,10 +452,16 @@ function Checkout() {
         <section className="cart-panel cart-summary"><h2>ВАШ ЗАКАЗ</h2><p>Товары ({cartCount} шт.)</p>
           {data.status === 'loading' && <p role="status">Загружаем актуальные цены…</p>}
           {(data.status === 'error' || (data.status === 'success' && !totals)) && <div className="cart-error" role="alert"><p>Не удалось рассчитать стоимость товаров. Проверьте корзину или повторите загрузку.</p><button type="button" className="cart-text-button" onClick={() => { setData({ status: 'loading' }); setAttempt((value) => value + 1) }}>Повторить</button></div>}
-          <dl><div><dt>Стоимость товаров</dt><dd>{totals ? formatRubles(totals.subtotal) : 'Недоступна'}</dd></div><div><dt>Скидка по промокоду</dt><dd>{totals ? formatRubles(-totals.discount) : 'Недоступна'}</dd></div><div><dt>Доставка</dt><dd>{delivery ? formatRubles(delivery.customerDeliveryPrice) : 'Не рассчитана'}</dd></div><div className="cart-summary-total"><dt>ПРЕДВАРИТЕЛЬНО ИТОГО</dt><dd>{totals && delivery && Number.isFinite(totals.total + delivery.customerDeliveryPrice) ? formatRubles(totals.total + delivery.customerDeliveryPrice) : 'Не рассчитано'}</dd></div></dl>
+          <dl><div><dt>Стоимость товаров</dt><dd>{totals ? formatRubles(totals.subtotal) : 'Недоступна'}</dd></div><div><dt>Скидка по промокоду</dt><dd>{totals ? formatRubles(-totals.discount) : 'Недоступна'}</dd></div><div><dt>Доставка</dt><dd>{delivery ? formatRubles(delivery.customerDeliveryPrice) : 'Не рассчитана'}</dd></div><div className="cart-summary-total"><dt>ПРЕДВАРИТЕЛЬНО ИТОГО</dt><dd>{Number.isFinite(preliminaryTotal) ? formatRubles(preliminaryTotal) : 'Не рассчитано'}</dd></div></dl>
           <p className="checkout-note">Предварительная оценка. Окончательная сумма будет подтверждена при оформлении заказа.</p>
         </section>
-        <section className="cart-panel"><h2>ПОДТВЕРЖДЕНИЕ ЗАКАЗА</h2><button className="button" type="button" disabled={!checkoutReady} onClick={() => submitOrder()}>ПОДТВЕРДИТЬ ЗАКАЗ</button><p className="checkout-note">Заполните контакты, выберите адрес и дождитесь расчёта доставки. Промокод должен быть проверен или удалён. Недействительный код не используется.</p><p className="checkout-note">Подтверждение создаёт неоплаченный заказ.{!WEBSITE_OZON_PAY_ENABLED && ' Оплата пока недоступна.'}</p></section>
+        <section className="cart-panel"><h2>ПОДТВЕРЖДЕНИЕ ЗАКАЗА</h2>
+          <button className="button" type="button" disabled={!checkoutReady || (WEBSITE_OZON_PAY_ENABLED && !payableTotal)} onClick={() => submitOrder()}>
+            {WEBSITE_OZON_PAY_ENABLED ? (checkoutReady && payableTotal ? `Оплатить ${formatRubles(preliminaryTotal)}` : 'Оплатить') : 'ПОДТВЕРДИТЬ ЗАКАЗ'}
+          </button>
+          <p className="checkout-note">Заполните контакты, выберите адрес и дождитесь расчёта доставки. Промокод должен быть проверен или удалён. Недействительный код не используется.</p>
+          <p className="checkout-note">{WEBSITE_OZON_PAY_ENABLED ? 'После подтверждения суммы откроется страница оплаты Ozon.' : 'Подтверждение создаёт неоплаченный заказ. Оплата пока недоступна.'}</p>
+        </section>
       </aside></fieldset>
     </>}
     </>}
