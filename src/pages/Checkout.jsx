@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useCart } from '../context/cartContext.js'
 import CartPromo from '../components/CartPromo.jsx'
@@ -15,6 +15,64 @@ import './Checkout.css'
 
 const idle = { status: 'idle' }
 const validCoordinates = (value) => typeof value?.latitude === 'number' && Number.isFinite(value.latitude) && Math.abs(value.latitude) <= 90 && typeof value.longitude === 'number' && Number.isFinite(value.longitude) && Math.abs(value.longitude) <= 180
+
+async function verifyPickup({ latitude, longitude }, signal) {
+  const result = await deliveryRequest('verify-pvz', { latitude, longitude }, signal)
+  if (result.found === false) return { status: 'empty' }
+  const point = result.point
+  if (result.found !== true || !point || !['string', 'number'].includes(typeof point.deliveryPointId) || !String(point.deliveryPointId).trim() || typeof point.name !== 'string' || typeof point.address !== 'string') throw new Error('Не удалось получить данные пункта выдачи. Выберите другой адрес или повторите попытку.')
+  return { status: 'success', point }
+}
+
+async function estimateDelivery({ phone, deliveryPointId, declaredValue }, signal) {
+  const result = await deliveryRequest('checkout', { phone, deliveryPointId, declaredValue }, signal)
+  if (result.available !== true) throw new Error('Доставка недоступна. Попробуйте другой адрес или повторите расчёт.')
+  if (typeof result.delivery?.customerDeliveryPrice !== 'number' || !Number.isFinite(result.delivery.customerDeliveryPrice) || result.delivery.customerDeliveryPrice < 0) throw new Error('Стоимость доставки недоступна. Повторите расчёт.')
+  return { status: 'success', delivery: result.delivery }
+}
+
+function useDeliveryPhase(key, request, delay, operations, generation) {
+  const input = useMemo(() => key && JSON.parse(key), [key])
+  const [result, setResult] = useState(idle)
+  const [attempt, setAttempt] = useState(0)
+  const active = useRef(null)
+
+  useEffect(() => {
+    if (!input) return
+    const controller = new AbortController()
+    const version = generation.current
+    const entry = { retryRequested: false }
+    const controllers = operations.current
+    active.current = entry
+    controllers.add(controller)
+    const isCurrent = () => active.current === entry && !controller.signal.aborted && generation.current === version
+    const timer = setTimeout(async () => {
+      if (!isCurrent()) return
+      try {
+        const response = await request(input, controller.signal)
+        if (isCurrent()) setResult({ ...response, input, attempt, version })
+      } catch (error) {
+        if (isCurrent()) setResult({ status: 'error', message: error.message, input, attempt, version })
+      } finally {
+        controllers.delete(controller)
+      }
+    }, delay)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+      controllers.delete(controller)
+      active.current = null
+    }
+  }, [input, request, delay, attempt, operations, generation])
+
+  const state = !input ? idle : result.input === input && result.attempt === attempt ? result : { status: 'loading' }
+  function retry() {
+    if (state.status !== 'error' || !active.current || active.current.retryRequested) return
+    active.current.retryRequested = true
+    setAttempt((current) => current + 1)
+  }
+  return [state, retry]
+}
 
 function recoverAttempt() {
   try { return { status: 'ready', attempt: getPendingCheckoutAttempt() } } catch {
@@ -46,13 +104,10 @@ function Checkout() {
   const [clientAttempt, setClientAttempt] = useState(0)
   const [address, setAddress] = useState('')
   const [city, setCity] = useState('')
-  const [deliverySubmitted, setDeliverySubmitted] = useState(false)
   const [selected, setSelected] = useState(null)
   const [suggestions, setSuggestions] = useState(idle)
   const [addressAttempt, setAddressAttempt] = useState(0)
-  const [pickup, setPickup] = useState(idle)
-  const [confirmed, setConfirmed] = useState(false)
-  const [estimate, setEstimate] = useState(idle)
+  const [deliveryRevision, setDeliveryRevision] = useState(0)
   const [pending, setPending] = useState(recoverAttempt)
   const [orderState, setOrderState] = useState(idle)
   const [paymentState, setPaymentState] = useState(idle)
@@ -67,15 +122,25 @@ function Checkout() {
   const hasItems = cartItems.length > 0
   const lines = data.status === 'success' ? resolveCartLines(cartItems, data.perfumes, data.prices, pricingMode) : []
   const totals = calculateCartTotals(lines)
-  const pricingKey = JSON.stringify([cartItems, pricingMode, totals?.total, city, promo.activeCode, promo.validationStatus, promo.revision])
-  const delivery = estimate.status === 'success' && estimate.key === pricingKey ? estimate.delivery : null
   const eligible = client.status === 'success' && client.phone === phoneValue && client.name === contactName
   const submitting = orderState.status === 'loading'
   const promoReady = (promo.validationStatus === 'success' && Boolean(promo.activeCode) && pricingMode === 'discount')
     || (['idle', 'invalid'].includes(promo.validationStatus) && !promo.activeCode && pricingMode === 'website')
+  const cityValue = city.trim()
+  const pickupKey = hasItems && eligible && cityValue && validCoordinates(selected)
+    ? JSON.stringify({ latitude: selected.latitude, longitude: selected.longitude, revision: deliveryRevision })
+    : null
+  const [pickup, retryPickup] = useDeliveryPhase(pickupKey, verifyPickup, 300, operations, generation)
+  const deliveryPointId = pickup.point?.deliveryPointId
+  const declaredValue = totals?.total
+  const estimateKey = pickupKey && deliveryPointId != null && declaredValue !== undefined && promoReady
+    ? JSON.stringify({ phone: phoneValue, deliveryPointId, declaredValue, pickupKey, pricing: [cartItems, pricingMode, promo.activeCode, promo.validationStatus, promo.revision] })
+    : null
+  const [estimate, retryEstimate] = useDeliveryPhase(estimateKey, estimateDelivery, 0, operations, generation)
+  const delivery = estimate.status === 'success' ? estimate.delivery : null
   const checkoutReady = Boolean(hasItems && data.status === 'success' && totals && lines.length === cartItems.length
     && cartItems.every((item) => Number.isSafeInteger(item.variantId) && item.variantId > 0 && Number.isSafeInteger(item.quantity) && item.quantity > 0)
-    && eligible && city.trim() && address.trim() && selected && pickup.status === 'success' && confirmed && delivery
+    && eligible && cityValue && address.trim() && selected && pickup.status === 'success' && delivery
     && promoReady && suggestions.status !== 'loading' && pending.status === 'ready' && !submitting)
 
   const handlePromoChange = useCallback((mode, details) => {
@@ -90,7 +155,7 @@ function Checkout() {
 
   function markPromoTransition(event) {
     const button = event.target.closest('button')
-    if (event.type === 'click' && !button) return
+    if (event.type === 'click' && button?.type !== 'submit' && !button?.hasAttribute('data-promo-transition')) return
     if ((event.type === 'submit' || button?.type === 'submit') && !event.currentTarget.querySelector('input')?.value.trim()) return
     if (promoTransition.current) return
     // CartPromo reports status in an effect. Block submission synchronously
@@ -164,22 +229,7 @@ function Checkout() {
   function invalidate() {
     generation.current += 1
     operations.current.forEach((controller) => controller.abort())
-    setPickup(idle)
-    setConfirmed(false)
-    setEstimate(idle)
-  }
-
-  async function run(setState, task) {
-    const version = generation.current
-    const controller = new AbortController()
-    operations.current.add(controller)
-    setState({ status: 'loading' })
-    try {
-      const result = await task(controller.signal)
-      if (!controller.signal.aborted && version === generation.current) setState({ ...result, status: 'success' })
-    } catch (error) {
-      if (!controller.signal.aborted && version === generation.current) setState({ status: 'error', message: error.message })
-    } finally { operations.current.delete(controller) }
+    setDeliveryRevision((current) => current + 1)
   }
 
   function resetCustomerVerification() {
@@ -192,34 +242,6 @@ function Checkout() {
   function normalizePhoneOnBlur() {
     setContactTouched((current) => ({ ...current, phone: true }))
     if (phoneValue && phoneValue !== phone) setPhone(phoneValue)
-  }
-
-  function verifyPickup() {
-    setDeliverySubmitted(true)
-    invalidate()
-    if (!city.trim()) return
-    run(setPickup, async (signal) => {
-      const result = await deliveryRequest('verify-pvz', { latitude: selected.latitude, longitude: selected.longitude }, signal)
-      if (result.found === false) throw new Error('Рядом с выбранным адресом пункт выдачи Ozon не найден. Попробуйте другой адрес.')
-      const point = result.point
-      if (result.found !== true || !point || !['string', 'number'].includes(typeof point.deliveryPointId) || !String(point.deliveryPointId).trim() || typeof point.name !== 'string' || typeof point.address !== 'string') throw new Error('Не удалось получить данные пункта выдачи. Выберите другой адрес или повторите попытку.')
-      return { point }
-    })
-  }
-
-  function confirmPickup() {
-    setDeliverySubmitted(true)
-    if (!city.trim()) return
-    setConfirmed(true)
-    if (!eligible || !totals || !pickup.point) return
-    const key = pricingKey
-    const version = generation.current
-    run(setEstimate, async (signal) => {
-      const result = await deliveryRequest('checkout', { phone: phoneValue, deliveryPointId: pickup.point.deliveryPointId, declaredValue: totals.total }, signal)
-      if (result.available !== true) throw new Error('Доставка недоступна. Попробуйте другой адрес или повторите расчёт.')
-      if (typeof result.delivery?.customerDeliveryPrice !== 'number' || !Number.isFinite(result.delivery.customerDeliveryPrice) || result.delivery.customerDeliveryPrice < 0) throw new Error('Стоимость доставки недоступна. Повторите расчёт.')
-      return { key, version, delivery: result.delivery }
-    })
   }
 
   async function submitOrder(recoverOriginal = false) {
@@ -371,20 +393,30 @@ function Checkout() {
             {suggestions.status === 'error' && <button className="cart-text-button" onClick={() => setAddressAttempt((value) => value + 1)}>Повторить поиск</button>}
             {suggestions.status === 'success' && !selected && (suggestions.items.length ? <ul className="checkout-suggestions" aria-label="Варианты адреса">{suggestions.items.map((item, index) => <li key={`${item.address}-${index}`}><button type="button" onClick={() => { invalidate(); setSelected(item); setAddress(item.address); setCity(typeof item.city === 'string' ? item.city.trim() : ''); setSuggestions(idle) }}>{item.address}</button></li>)}</ul> : <p role="status">Адреса не найдены. Уточните запрос.</p>)}
             <label htmlFor="checkout-city">Город или населённый пункт</label>
-            <input id="checkout-city" name="city" autoComplete="address-level2" required maxLength={200} value={city} aria-invalid={deliverySubmitted && !city.trim()} aria-describedby="checkout-city-help" onChange={(event) => { setCity(event.target.value); invalidate() }} />
+            <input id="checkout-city" name="city" autoComplete="address-level2" required maxLength={200} value={city} aria-invalid={Boolean(selected && !cityValue)} aria-describedby={selected && !cityValue ? 'checkout-city-help checkout-city-error' : 'checkout-city-help'} onChange={(event) => {
+              const value = event.target.value
+              setCity(value)
+              if (value.trim() !== cityValue) invalidate()
+            }} />
             <p id="checkout-city-help" className="checkout-note">Проверьте город из выбранного адреса. Если он не указан, введите его вручную.</p>
-            {deliverySubmitted && !city.trim() && <p className="checkout-field-error" role="alert">Введите город или населённый пункт.</p>}
-            {selected && <button type="button" className="button" disabled={pickup.status === 'loading'} onClick={verifyPickup}>НАЙТИ ПУНКТ ВЫДАЧИ</button>}
-            {stateMessage(pickup)}
+            {selected && !cityValue && <p id="checkout-city-error" className="checkout-field-error" role="alert">Введите город или населённый пункт.</p>}
+            {pickup.status === 'loading' && <p className="checkout-note" role="status">Ищем пункт выдачи Ozon…</p>}
+            {pickup.status === 'empty' && <p className="checkout-note" role="status">Рядом с выбранным адресом пункт выдачи Ozon не найден. Попробуйте другой адрес.</p>}
+            {pickup.status === 'error' && <>
+              {stateMessage(pickup)}
+              <button type="button" className="cart-text-button" onClick={retryPickup}>Повторить поиск пункта выдачи</button>
+            </>}
             {pickup.status === 'success' && <div className="checkout-pickup"><h3>{pickup.point.name}</h3><p>{pickup.point.address}</p>
               {Number.isFinite(pickup.point.distanceMeters) && <p>Расстояние: {Math.round(pickup.point.distanceMeters)} м</p>}
               {Number.isFinite(pickup.point.storagePeriodDays) && <p>Срок хранения: {pickup.point.storagePeriodDays} дн.</p>}
-              <button type="button" className="button" disabled={!totals || estimate.status === 'loading'} onClick={confirmPickup}>{confirmed ? 'ПОВТОРИТЬ РАСЧЁТ' : 'ПОДТВЕРДИТЬ ПУНКТ'}</button>
-              {confirmed && <p>Пункт выдачи подтверждён.</p>}
+              <p role="status">Пункт выдачи подтверждён.</p>
             </div>}
-            {stateMessage(estimate)}
+            {estimate.status === 'loading' && <p className="checkout-note" role="status">Рассчитываем стоимость доставки…</p>}
+            {estimate.status === 'error' && <>
+              {stateMessage(estimate)}
+              <button type="button" className="cart-text-button" onClick={retryEstimate}>Повторить расчёт доставки</button>
+            </>}
             {delivery && <div className="checkout-delivery" role="status"><p>Доставка доступна</p>{Number.isFinite(delivery.estimatedDeliveryDays) && <p>Ориентировочный срок: {delivery.estimatedDeliveryDays} дн.</p>}<p>Стоимость доставки: {formatRubles(delivery.customerDeliveryPrice)}</p></div>}
-            {confirmed && estimate.status === 'success' && !delivery && <p role="status">Корзина или промокод изменились. Повторите расчёт доставки.</p>}
           </fieldset>
         </section>
       </div><aside className="checkout-sidebar">
@@ -395,7 +427,7 @@ function Checkout() {
           <dl><div><dt>Стоимость товаров</dt><dd>{totals ? formatRubles(totals.subtotal) : 'Недоступна'}</dd></div><div><dt>Скидка по промокоду</dt><dd>{totals ? formatRubles(-totals.discount) : 'Недоступна'}</dd></div><div><dt>Доставка</dt><dd>{delivery ? formatRubles(delivery.customerDeliveryPrice) : 'Не рассчитана'}</dd></div><div className="cart-summary-total"><dt>ПРЕДВАРИТЕЛЬНО ИТОГО</dt><dd>{totals && delivery && Number.isFinite(totals.total + delivery.customerDeliveryPrice) ? formatRubles(totals.total + delivery.customerDeliveryPrice) : 'Не рассчитано'}</dd></div></dl>
           <p className="checkout-note">Предварительная оценка. Окончательная сумма будет подтверждена при оформлении заказа.</p>
         </section>
-        <section className="cart-panel"><h2>ПОДТВЕРЖДЕНИЕ ЗАКАЗА</h2><button className="button" type="button" disabled={!checkoutReady} onClick={() => submitOrder()}>ПОДТВЕРДИТЬ ЗАКАЗ</button><p className="checkout-note">Для подтверждения заполните контакты и город, проверьте пункт выдачи и рассчитайте доставку. Промокод должен быть проверен или удалён. Недействительный код не используется.</p><p className="checkout-note">Подтверждение создаёт неоплаченный заказ.{!WEBSITE_OZON_PAY_ENABLED && ' Оплата пока недоступна.'}</p></section>
+        <section className="cart-panel"><h2>ПОДТВЕРЖДЕНИЕ ЗАКАЗА</h2><button className="button" type="button" disabled={!checkoutReady} onClick={() => submitOrder()}>ПОДТВЕРДИТЬ ЗАКАЗ</button><p className="checkout-note">Заполните контакты, выберите адрес и дождитесь расчёта доставки. Промокод должен быть проверен или удалён. Недействительный код не используется.</p><p className="checkout-note">Подтверждение создаёт неоплаченный заказ.{!WEBSITE_OZON_PAY_ENABLED && ' Оплата пока недоступна.'}</p></section>
       </aside></fieldset>
     </>}
     </>}

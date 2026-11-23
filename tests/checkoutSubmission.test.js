@@ -47,13 +47,47 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
         return fetchWithSignal(url, request)
       }
     })
+    if (options.changeCart) await page.addInitScript(() => {
+      // Checkout has no quantity control. Find the mounted cart provider to
+      // exercise a cart update without navigating away from checkout.
+      window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+        supportsFiber: true,
+        inject: () => 1,
+        onCommitFiberRoot(_id, root) {
+          function findCart(fiber) {
+            for (let node = fiber; node; node = node.sibling) {
+              const value = node.memoizedProps?.value
+              if (value?.updateQuantity && value.cartItems) return value
+              const child = findCart(node.child)
+              if (child) return child
+            }
+          }
+          window.updateFixtureCart = findCart(root.current)?.updateQuantity
+        },
+      }
+    })
+    if (options.ignorePickupAbort) await page.addInitScript(() => {
+      const fetchWithSignal = window.fetch.bind(window)
+      window.pickupAborts = 0
+      window.fetch = (url, init) => {
+        if (!String(url).endsWith('/verify-pvz')) return fetchWithSignal(url, init)
+        const { signal, ...request } = init
+        signal.addEventListener('abort', () => { window.pickupAborts += 1 }, { once: true })
+        return fetchWithSignal(url, request)
+      }
+    })
     const orders = []
     const unexpected = []
     const errors = []
     const clientChecks = []
+    const pickupChecks = []
+    const estimates = []
+    const pickupResult = (name = 'Fixture PVZ') => ({ success: true, found: true, point: { deliveryPointId: 123, name, address: 'Fixture pickup' } })
     let orderReply = (route) => route.fulfill({ status: 201, json: success })
     let promoReply = (route) => route.fulfill({ json: { success: true, pricingMode: 'discount' } })
     let clientReply = (route) => route.fulfill({ json: { success: true, canBeDelivered: true } })
+    let pickupReply = (route) => route.fulfill({ json: pickupResult() })
+    let estimateReply = (route) => route.fulfill({ json: { success: true, available: true, delivery: { customerDeliveryPrice: 50 } } })
     page.on('pageerror', (error) => errors.push(error.message))
     await page.route('**/*', async (route) => {
       const request = route.request()
@@ -74,9 +108,18 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
         clientChecks.push(request.postDataJSON())
         return clientReply(route)
       }
-      if (url.pathname.endsWith('/address-suggestions')) return route.fulfill({ json: { success: true, suggestions: [{ address: 'Fixture address', city: 'Fixture city', latitude: 55.7, longitude: 37.6 }] } })
-      if (url.pathname.endsWith('/verify-pvz')) return route.fulfill({ json: { success: true, found: true, point: { deliveryPointId: 123, name: 'Fixture PVZ', address: 'Fixture pickup' } } })
-      if (url.pathname.endsWith('/checkout')) return route.fulfill({ json: { success: true, available: true, delivery: { customerDeliveryPrice: 50 } } })
+      if (url.pathname.endsWith('/address-suggestions')) return route.fulfill({ json: { success: true, suggestions: [
+        { address: 'Fixture address', city: options.missingCity ? null : 'Fixture city', latitude: 55.7, longitude: 37.6 },
+        { address: 'Invalid coordinates', city: 'Fixture city', latitude: null, longitude: null },
+      ] } })
+      if (url.pathname.endsWith('/verify-pvz')) {
+        pickupChecks.push(request.postDataJSON())
+        return pickupReply(route)
+      }
+      if (url.pathname.endsWith('/checkout')) {
+        estimates.push(request.postDataJSON())
+        return estimateReply(route)
+      }
       if (url.pathname === '/website/orders') {
         const stored = await page.evaluate((key) => localStorage.getItem(key), storageKey)
         // Assert persistence precedes HTTP, including serialization and key.
@@ -97,15 +140,18 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     await page.reload()
     const button = page.getByRole('button', { name: 'ПОДТВЕРДИТЬ ЗАКАЗ', exact: true })
     const recovery = page.getByRole('button', { name: 'ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС', exact: true })
-    const confirmPickup = () => page.getByRole('button', { name: /ПОДТВЕРДИТЬ ПУНКТ|ПОВТОРИТЬ РАСЧЁТ/ }).click()
-    async function ready() {
+    async function fillContacts() {
       await page.getByLabel('Ваше имя', { exact: true }).fill('Fixture')
       await page.getByLabel('Телефон', { exact: true }).fill('89991234567')
       await page.getByLabel('Комментарий к заказу (необязательно)', { exact: true }).fill('Comment')
+    }
+    async function selectAddress() {
       await page.getByLabel('Адрес для поиска пункта выдачи').fill('Fi')
       await page.getByRole('button', { name: 'Fixture address', exact: true }).click()
-      await page.getByRole('button', { name: 'НАЙТИ ПУНКТ ВЫДАЧИ', exact: true }).click()
-      await confirmPickup()
+    }
+    async function ready() {
+      await fillContacts()
+      await selectAddress()
       await page.getByText('Доставка доступна', { exact: true }).waitFor()
     }
     async function preserved() {
@@ -113,7 +159,11 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
       assert.notEqual(await page.evaluate((key) => localStorage.getItem(key), cartKey), '[]')
     }
     t.after(() => { assert.deepEqual(errors, []); assert.deepEqual(unexpected, []) })
-    return { page, orders, button, recovery, ready, confirmPickup, preserved, clientChecks, clientReply: (fn) => { clientReply = fn }, reply: (fn) => { orderReply = fn }, promoReply: (fn) => { promoReply = fn } }
+    return {
+      page, orders, button, recovery, ready, fillContacts, selectAddress, preserved, clientChecks, pickupChecks, estimates, pickupResult,
+      clientReply: (fn) => { clientReply = fn }, reply: (fn) => { orderReply = fn }, promoReply: (fn) => { promoReply = fn },
+      pickupReply: (fn) => { pickupReply = fn }, estimateReply: (fn) => { estimateReply = fn },
+    }
   }
 
   await t.test('success uses trusted backend total, clears matching attempt/cart, remains visible', async () => {
@@ -243,11 +293,11 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     assert.equal(await f.button.isEnabled(), true)
     await f.page.getByLabel('Город или населённый пункт', { exact: true }).fill('Other city')
     assert.equal(await f.button.isDisabled(), true)
-    await f.page.getByRole('button', { name: 'НАЙТИ ПУНКТ ВЫДАЧИ', exact: true }).click()
-    await f.confirmPickup()
     await f.page.getByText('Доставка доступна', { exact: true }).waitFor()
     let promoRoute
     f.promoReply((route) => { promoRoute = route })
+    await f.page.getByRole('button', { name: 'Есть промокод?' }).click()
+    assert.equal(await f.button.isEnabled(), true)
     await f.page.getByLabel('Введите промокод', { exact: true }).fill('CODE')
     // Dispatch promo validation and order confirmation in one JavaScript turn.
     await f.page.evaluate(() => {
@@ -264,13 +314,62 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     // Success exposes only validated CODE, and requires a fresh estimate.
     f.promoReply((route) => route.fulfill({ json: { success: true, pricingMode: 'discount' } }))
     await f.page.getByRole('button', { name: 'Повторить проверку', exact: true }).click()
-    await f.page.getByText('Применён: CODE', { exact: true }).waitFor()
-    assert.equal(await f.button.isDisabled(), true)
-    await f.confirmPickup()
+    await f.page.getByText('Промокод применён', { exact: true }).waitFor()
+    assert.equal(await f.page.getByLabel('Введите промокод', { exact: true }).count(), 0)
     await f.page.getByText('Доставка доступна', { exact: true }).waitFor()
+    assert.equal(f.pickupChecks.length, 2)
+    assert.deepEqual(f.estimates.map(({ declaredValue }) => declaredValue), [2000, 2000, 1600])
+    await f.page.getByRole('button', { name: 'Изменить промокод' }).click()
+    assert.equal(await f.button.isEnabled(), true)
     await f.button.click()
     await f.page.getByRole('heading', { name: 'Заказ № WEB-FIXTURE создан' }).waitFor()
     assert.equal(JSON.parse(f.orders[0].body).promoCode, 'CODE')
+  })
+
+  await t.test('promo disclosure preserves validated discounts across cart and checkout', async () => {
+    const f = await fixture()
+    const input = f.page.getByLabel('Введите промокод', { exact: true })
+    const apply = f.page.getByRole('button', { name: 'ПРИМЕНИТЬ', exact: true })
+    const applied = f.page.getByText('Промокод применён', { exact: true })
+    const promoKey = 'ladeparfum_promo_v1'
+    const readCode = () => f.page.evaluate((key) => localStorage.getItem(key), promoKey)
+
+    await f.page.getByRole('link', { name: 'Вернуться в корзину' }).click()
+    await f.page.waitForURL('**/cart')
+    assert.equal(await input.count(), 0)
+    await f.page.getByRole('button', { name: 'Есть промокод?' }).click()
+    f.promoReply((route) => route.fulfill({ status: 400, json: {} }))
+    await input.fill('INVALID')
+    await apply.click()
+    await f.page.getByText('Промокод недействителен. Проверьте код и попробуйте снова.').waitFor()
+    assert.equal(await input.inputValue(), 'INVALID')
+    assert.equal(await readCode(), null)
+
+    f.promoReply((route) => route.fulfill({ json: { success: true, pricingMode: 'discount' } }))
+    await input.fill('valid')
+    await apply.click()
+    await applied.waitFor()
+    assert.equal(await input.count(), 0)
+    assert.equal(await readCode(), 'VALID')
+    const discount = f.page.locator('dl > div').filter({ hasText: /Скидка/ }).locator('dd')
+    await discount.filter({ hasText: /^-400\s*₽$/ }).waitFor()
+    await f.page.getByRole('link', { name: 'ОФОРМИТЬ ЗАКАЗ', exact: true }).click()
+    await f.page.waitForURL('**/checkout')
+    await applied.waitFor()
+    assert.equal(await input.count(), 0)
+    await discount.filter({ hasText: /^-400\s*₽$/ }).waitFor()
+    await f.page.getByRole('link', { name: 'Вернуться в корзину' }).click()
+    await applied.waitFor()
+    assert.equal(await readCode(), 'VALID')
+    await f.page.getByRole('button', { name: 'Удалить промокод' }).click()
+    await input.waitFor()
+    assert.equal(await input.inputValue(), '')
+    assert.equal(await readCode(), null)
+    await discount.filter({ hasText: /^0\s*₽$/ }).waitFor()
+    await f.page.getByRole('link', { name: 'ОФОРМИТЬ ЗАКАЗ', exact: true }).click()
+    await f.page.waitForURL('**/checkout')
+    await f.page.getByRole('button', { name: 'Есть промокод?' }).waitFor()
+    assert.equal(await applied.count(), 0)
   })
 
   await t.test('corrupted storage blocks submission and remains untouched', async () => {
@@ -357,6 +456,105 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     await f.page.getByRole('button', { name: 'Повторить проверку', exact: true }).click()
     await f.page.getByText('Контактные данные проверены. Выберите пункт выдачи Ozon.').waitFor()
     assert.deepEqual(f.clientChecks, [{ phone: '+79991234567' }, { phone: '+79991234567' }])
+  })
+
+  await t.test('pickup and estimate wait for a valid selected address and city', async () => {
+    const f = await fixture({ missingCity: true })
+    await f.fillContacts()
+    const address = f.page.getByLabel('Адрес для поиска пункта выдачи')
+    await address.fill('Fi')
+    await f.page.getByRole('button', { name: 'Fixture address', exact: true }).waitFor()
+    assert.equal(await f.page.getByRole('button', { name: 'Invalid coordinates' }).count(), 0)
+    assert.equal(f.pickupChecks.length, 0)
+    await f.page.getByRole('button', { name: 'Fixture address', exact: true }).click()
+    await f.page.getByText('Введите город или населённый пункт.', { exact: true }).waitFor()
+    await f.page.waitForTimeout(350)
+    assert.equal(f.pickupChecks.length, 0)
+    assert.equal(f.estimates.length, 0)
+    const city = f.page.getByLabel('Город или населённый пункт')
+    await city.pressSequentially('Fixture city')
+    await f.page.getByText('Доставка доступна', { exact: true }).waitFor()
+    assert.deepEqual(f.pickupChecks, [{ latitude: 55.7, longitude: 37.6 }])
+    assert.deepEqual(f.estimates, [{ phone: '+79991234567', deliveryPointId: 123, declaredValue: 2000 }])
+    assert.equal(await f.page.getByRole('button', { name: /^(НАЙТИ ПУНКТ ВЫДАЧИ|ПОДТВЕРДИТЬ ПУНКТ|ПОВТОРИТЬ РАСЧЁТ)$/ }).count(), 0)
+    for (const width of [320, 1440]) {
+      await f.page.setViewportSize({ width, height: 760 })
+      assert.equal(await f.page.evaluate(() => document.documentElement.scrollWidth), width)
+      assert.equal(await f.page.getByRole('heading', { name: 'Fixture PVZ' }).isVisible(), true)
+      assert.equal(await f.page.getByText('Fixture pickup', { exact: true }).isVisible(), true)
+    }
+  })
+
+  await t.test('late pickup responses cannot enable estimates after city edits or reselecting the same address', async () => {
+    const f = await fixture({ ignorePickupAbort: true })
+    const pending = []
+    f.pickupReply((route) => { pending.push(route) })
+    await f.fillContacts()
+    await f.selectAddress()
+    const search = f.page.getByText('Ищем пункт выдачи Ozon…', { exact: true })
+    await search.waitFor()
+    await f.page.waitForRequest((request) => request.url().endsWith('/verify-pvz'))
+    const city = f.page.getByLabel('Город или населённый пункт')
+    await city.fill('Other city')
+    await city.fill('Fixture city')
+    await f.selectAddress()
+    await f.page.waitForRequest((request) => request.url().endsWith('/verify-pvz'))
+    await f.page.waitForFunction(() => window.pickupAborts === 1)
+    const late = f.page.waitForResponse((response) => response.url().endsWith('/verify-pvz'))
+    await pending[0].fulfill({ json: f.pickupResult('Obsolete PVZ') })
+    await (await late).finished()
+    await search.waitFor()
+    assert.equal(await f.page.getByText('Obsolete PVZ').count(), 0)
+    assert.equal(f.estimates.length, 0)
+    assert.equal(await f.button.isDisabled(), true)
+    await pending[1].fulfill({ json: f.pickupResult() })
+    await f.page.getByText('Доставка доступна', { exact: true }).waitFor()
+    assert.equal(f.pickupChecks.length, 2)
+    assert.equal(f.estimates.length, 1)
+  })
+
+  await t.test('failed pickup and estimate each retry once, even on same-turn clicks', async () => {
+    const f = await fixture()
+    f.pickupReply((route) => route.fulfill({ status: 503, json: {} }))
+    f.estimateReply((route) => route.fulfill({ status: 503, json: {} }))
+    await f.fillContacts()
+    await f.selectAddress()
+    const retryPickup = f.page.getByRole('button', { name: 'Повторить поиск пункта выдачи' })
+    const retryEstimate = f.page.getByRole('button', { name: 'Повторить расчёт доставки' })
+    await retryPickup.waitFor()
+    assert.equal(await f.button.isDisabled(), true)
+    assert.equal(await retryEstimate.count(), 0)
+    f.pickupReply((route) => route.fulfill({ json: f.pickupResult() }))
+    await retryPickup.evaluate((button) => { button.click(); button.click() })
+    await retryEstimate.waitFor()
+    assert.equal(f.pickupChecks.length, 2)
+    assert.equal(f.estimates.length, 1)
+    assert.equal(await retryPickup.count(), 0)
+    assert.equal(await f.button.isDisabled(), true)
+    f.estimateReply((route) => route.fulfill({ json: { success: true, available: true, delivery: { customerDeliveryPrice: 75 } } }))
+    await retryEstimate.evaluate((button) => { button.click(); button.click() })
+    await f.page.getByText('Доставка доступна', { exact: true }).waitFor()
+    assert.equal(f.estimates.length, 2)
+    assert.equal(f.pickupChecks.length, 2)
+    assert.equal(await f.button.isEnabled(), true)
+  })
+
+  await t.test('a cart change refreshes only the estimate while checkout stays mounted', async () => {
+    const f = await fixture({ changeCart: true })
+    await f.ready()
+    let held
+    f.estimateReply((route) => { held = route })
+    const nextEstimate = f.page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/delivery/checkout'))
+    await f.page.evaluate(() => window.updateFixtureCart(1, 3))
+    await nextEstimate
+    await f.page.getByText('Рассчитываем стоимость доставки…', { exact: true }).waitFor()
+    assert.equal(await f.button.isDisabled(), true)
+    assert.equal(await f.page.getByText('Доставка доступна', { exact: true }).count(), 0)
+    await held.fulfill({ json: { success: true, available: true, delivery: { customerDeliveryPrice: 75 } } })
+    await f.page.getByText('Доставка доступна', { exact: true }).waitFor()
+    assert.deepEqual(f.estimates.map(({ declaredValue }) => declaredValue), [2000, 3000])
+    assert.equal(f.pickupChecks.length, 1)
+    assert.equal(await f.button.isEnabled(), true)
   })
 
   await t.test('phone/address changes invalidate readiness and unresolved cart cannot submit', async () => {

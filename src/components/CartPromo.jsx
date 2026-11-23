@@ -19,7 +19,9 @@ function CartPromo({ onPricingModeChange }) {
   const [status, setStatus] = useState(request.code ? 'loading' : 'idle')
   const [message, setMessage] = useState('')
   const [storageMessage, setStorageMessage] = useState('')
+  const [isEditing, setIsEditing] = useState(false)
   const controllerRef = useRef(null)
+  const showForm = isEditing || status === 'invalid' || status === 'error'
 
   // Keep the first argument compatible with Cart's pricing-mode setter.
   // Only an API-validated code is exposed as active; input/saved codes are not.
@@ -51,7 +53,8 @@ function CartPromo({ onPricingModeChange }) {
           setActiveCode(request.code)
           storeCode(request.code)
           setStatus('success')
-          setMessage('Промокод применён. Цены пересчитаны.')
+          setIsEditing(false)
+          setMessage('Промокод применён')
         } else {
           setActiveCode('')
           storeCode('')
@@ -89,22 +92,25 @@ function CartPromo({ onPricingModeChange }) {
     setActiveCode('')
     storeCode('')
     setStatus('idle')
+    setIsEditing(true)
     setMessage('Промокод удалён. Действуют обычные цены.')
   }
 
   return (
-    <section className="cart-panel cart-promo" aria-labelledby="cart-promo-title">
-      <h2 id="cart-promo-title">ПРОМОКОД</h2>
-      <form onSubmit={(event) => { event.preventDefault(); validateCode(code) }}>
-        <label htmlFor="cart-promo-code">Введите промокод</label>
-        <input id="cart-promo-code" name="promo" placeholder="Введите промокод" value={code} onChange={(event) => setCode(event.target.value)} disabled={status === 'loading'} autoCapitalize="characters" autoComplete="off" spellCheck={false} />
-        <button className="button" type="submit" disabled={status === 'loading'}>{status === 'loading' ? 'ПРОВЕРЯЕМ…' : 'ПРИМЕНИТЬ'}</button>
-      </form>
-      {activeCode && <p className="cart-promo-active">Применён: {activeCode}</p>}
+    <section className="cart-panel cart-promo" aria-label="Промокод">
+      {!showForm && status === 'idle' && <button className="cart-text-button" type="button" aria-expanded={false} onClick={() => setIsEditing(true)}>Есть промокод?</button>}
+      {showForm && (
+        <form onSubmit={(event) => { event.preventDefault(); validateCode(code) }}>
+          <label htmlFor="cart-promo-code">Введите промокод</label>
+          <input id="cart-promo-code" name="promo" placeholder="Введите промокод" value={code} onChange={(event) => setCode(event.target.value)} disabled={status === 'loading'} autoCapitalize="characters" autoComplete="off" spellCheck={false} />
+          <button className="button" type="submit" disabled={status === 'loading'}>{status === 'loading' ? 'ПРОВЕРЯЕМ…' : 'ПРИМЕНИТЬ'}</button>
+        </form>
+      )}
       {status === 'loading' && <p role="status">Проверяем промокод. До подтверждения действуют обычные цены.</p>}
-      {message && <p role={status === 'error' || status === 'invalid' ? 'alert' : 'status'}>{message}</p>}
-      {status === 'error' && <button className="cart-text-button" type="button" onClick={() => validateCode(request.code)}>Повторить проверку</button>}
-      {(activeCode || savedCode || status === 'loading') && <button className="cart-text-button" type="button" onClick={removeCode}>Удалить промокод</button>}
+      {message && <p className={status === 'success' ? 'cart-promo-active' : undefined} role={status === 'error' || status === 'invalid' ? 'alert' : 'status'}>{message}</p>}
+      {status === 'success' && !showForm && <button className="cart-text-button" type="button" aria-expanded={false} onClick={() => setIsEditing(true)}>Изменить промокод</button>}
+      {status === 'error' && <button className="cart-text-button" type="button" data-promo-transition onClick={() => validateCode(request.code)}>Повторить проверку</button>}
+      {(activeCode || savedCode || status === 'loading') && <button className="cart-text-button" type="button" data-promo-transition onClick={removeCode}>Удалить промокод</button>}
       {storageMessage && <p role="alert">{storageMessage}</p>}
     </section>
   )
