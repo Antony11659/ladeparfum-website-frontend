@@ -7,7 +7,7 @@ import { bottleImages } from '../config/bottleImages.js'
 import './ProductDetails.css'
 
 function ProductDetailsContent({ id }) {
-  const { addItem, cartCount } = useCart()
+  const { addItem, cartCount, cartItems } = useCart()
   const [cartMessage, setCartMessage] = useState('')
   const [status, setStatus] = useState('loading')
   const [product, setProduct] = useState(null)
@@ -63,6 +63,7 @@ function ProductDetailsContent({ id }) {
 
   const selectedVariant = product?.variants?.find((variant) => variant.volume_ml === volume)
   const canAddToCart = Number.isSafeInteger(selectedVariant?.id) && selectedVariant.id > 0 && selectedPrice !== undefined
+  const isInCart = canAddToCart && cartItems.some((item) => item.variantId === selectedVariant.id)
 
   function addToCart() {
     if (!canAddToCart) return
@@ -93,7 +94,16 @@ function ProductDetailsContent({ id }) {
                 <p className="product-details-price" aria-live="polite">{selectedPrice.toLocaleString('ru-RU')} ₽</p>
               </>
             ) : <p className="product-no-volumes">Нет доступных объёмов с актуальной ценой и фотографией флакона.</p>}
-            <button className="button product-cart-button" type="button" disabled={!canAddToCart} onClick={addToCart}>В КОРЗИНУ</button>
+            {isInCart ? (
+              <Link className="button product-cart-button" to="/cart">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m5 12 4 4L19 6" />
+                </svg>
+                В корзине
+              </Link>
+            ) : (
+              <button className="button product-cart-button" type="button" disabled={!canAddToCart} onClick={addToCart}>В корзину</button>
+            )}
             <p className="product-cart-note" role="status">{cartMessage}</p>
             {product.fragrance_family && <section className="product-characteristics"><h2>Характеристики аромата-референса</h2><dl><dt>Семейство ароматов</dt><dd>{product.fragrance_family}</dd></dl></section>}
           </div>
