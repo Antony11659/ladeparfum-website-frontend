@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import ProductCard from '../components/ProductCard.jsx'
 import { fetchPerfumes, selectPerfumeImage } from '../services/perfumeApi.js'
 import './Catalog.css'
@@ -17,12 +18,12 @@ function perfumeCount(count) {
   return `Найдено ${count} ${word}`
 }
 
-function Catalog() {
+function CatalogResults({ initialSearch, initialGender }) {
   const [perfumes, setPerfumes] = useState([])
   const [status, setStatus] = useState('loading')
   const [request, setRequest] = useState(0)
-  const [search, setSearch] = useState('')
-  const [gender, setGender] = useState('')
+  const [search, setSearch] = useState(initialSearch)
+  const [gender, setGender] = useState(initialGender)
   const [brand, setBrand] = useState('')
   const [sorting, setSorting] = useState('asc')
   const [visibleCount, setVisibleCount] = useState(20)
@@ -126,6 +127,15 @@ function Catalog() {
       </div>
     </main>
   )
+}
+
+function Catalog() {
+  const [params] = useSearchParams()
+  const search = params.get('q') ?? ''
+  const requestedGender = params.get('gender')
+  const gender = genders.find(({ value }) => value === requestedGender)?.value ?? ''
+
+  return <CatalogResults key={JSON.stringify([search, gender])} initialSearch={search} initialGender={gender} />
 }
 
 export default Catalog

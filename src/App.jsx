@@ -9,6 +9,7 @@ import Home from './pages/Home.jsx'
 import Footer from './components/Footer.jsx'
 import BottomNavigation from './components/BottomNavigation.jsx'
 import './App.css'
+import './Storefront.css'
 
 function App() {
   return (

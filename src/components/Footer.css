@@ -1,0 +1,111 @@
+.site-footer.homepage-footer {
+  padding: 30px 0 16px;
+  background: var(--color-background);
+  color: var(--color-text);
+  border-color: var(--color-border);
+  text-align: start;
+  font-size: 14px;
+}
+
+.homepage-footer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 16px;
+}
+
+.homepage-footer-identity {
+  grid-column: 1 / -1;
+  text-align: center;
+}
+
+.homepage-footer-brand {
+  display: inline-block;
+  color: var(--color-text);
+  font: 400 clamp(24px, 4.5vw, 32px)/1.1 var(--serif);
+  letter-spacing: .06em;
+  text-decoration: none;
+}
+
+.homepage-footer-brand span {
+  display: block;
+  margin-top: 6px;
+  color: var(--color-accent);
+  font: 600 9px/1.25 var(--sans);
+  letter-spacing: .22em;
+}
+
+.homepage-footer-identity p {
+  margin-top: 12px;
+  color: var(--color-text-secondary);
+  font-family: var(--serif);
+  font-size: 16px;
+}
+
+.homepage-footer h2 {
+  margin-bottom: 8px;
+  color: var(--color-text);
+  font: 400 clamp(17px, 2.1vw, 22px)/1.2 var(--serif);
+}
+
+.homepage-footer-links,
+.homepage-footer-services {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.homepage-footer-links a,
+.homepage-footer-services li {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--color-text-secondary);
+}
+
+.homepage-footer-links a { text-decoration: none; }
+.homepage-footer-links a:hover { color: var(--color-accent); }
+
+.homepage-footer a:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.homepage-footer-services li {
+  gap: 8px;
+  padding-block: 5px;
+  line-height: 1.3;
+}
+
+.homepage-footer-services svg {
+  width: 18px;
+  height: 18px;
+  color: var(--color-accent);
+}
+
+.homepage-footer-copyright {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+@media (min-width: 768px) {
+  .site-footer.homepage-footer { padding-block: 44px 20px; }
+
+  .homepage-footer-grid {
+    grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
+    gap: clamp(22px, 4vw, 60px);
+  }
+
+  .homepage-footer-identity {
+    grid-column: auto;
+    text-align: start;
+  }
+
+  .homepage-footer-copyright {
+    margin-top: 30px;
+    text-align: start;
+  }
+}

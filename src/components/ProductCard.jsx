@@ -6,7 +6,27 @@ import PerfumePlaceholder from './PerfumePlaceholder.jsx'
 function ProductCard({ id, brand, name, price, variant, presentation, imageUrl }) {
   const [failedImage, setFailedImage] = useState(null)
   const isCatalog = presentation === 'catalog'
-  const showImage = isCatalog && imageUrl && failedImage !== imageUrl
+  const isPopular = presentation === 'popular'
+  const showImage = (isCatalog || isPopular) && imageUrl && failedImage !== imageUrl
+
+  if (isPopular) {
+    return (
+      <article className="product-card product-card--popular">
+        <Link className="product-card-link" to={`/product/${id}`}>
+          <div className="product-image">
+            {showImage
+              ? <img src={imageUrl} alt="" loading="lazy" onError={() => setFailedImage(imageUrl)} />
+              : <span>Фото недоступно</span>}
+          </div>
+          <div className="product-info">
+            <p className="product-brand">{brand}</p>
+            <h3>{name}</h3>
+          </div>
+        </Link>
+      </article>
+    )
+  }
+
   const content = (
     <>
       <div className="product-image">

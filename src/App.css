@@ -1,22 +1,9 @@
-.site-header { position: sticky; top: 0; z-index: 10; background: var(--white); border-bottom: 1px solid var(--border); }
-.header-inner { max-width: 1248px; margin: auto; padding: 10px 12px; display: grid; grid-template-columns: 44px 1fr 88px; align-items: center; }
-.brand { color: var(--violet); font-family: var(--serif); font-size: clamp(19px, 5vw, 28px); text-align: center; white-space: nowrap; }
-.header-actions { display: flex; }
 .icon-button { width: 44px; height: 44px; border: 0; padding: 10px; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
-.home { flex: 1; }
 .section-shell { width: min(100% - 32px, 1200px); margin-inline: auto; }
 .section-space { padding-block: 32px; }
 .eyebrow { color: var(--gold); font-size: 11px; font-weight: 600; letter-spacing: .16em; }
-.hero { padding-top: 36px; }
-.hero-copy { text-align: center; }
-.hero h1 { font-family: var(--serif); font-size: clamp(33px, 7.8vw, 62px); font-weight: 400; line-height: 1.12; letter-spacing: -.035em; margin: 16px 0; }
-.hero h1 em { color: var(--violet); font-weight: 400; }
-.hero-description { font-size: 14px; color: var(--muted); max-width: 340px; margin: auto; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 16px; min-height: 48px; padding: 14px 22px; border: 0; border-radius: 8px; background: var(--violet); color: var(--white); font-size: 11px; font-weight: 600; letter-spacing: .08em; }
 .button svg { width: 18px; height: 18px; }
-.hero .button { margin-top: 24px; }
-.hero-figure { margin-top: 30px; }
-.hero-figure figcaption { text-align: center; color: var(--muted); font-size: 10px; margin-top: 8px; }
 .perfume-visual { --bottle-color: #c6b1e1; position: relative; aspect-ratio: 1 / 1.1; overflow: hidden; display: grid; place-items: center; background: #f6f3f9; border-radius: 12px; isolation: isolate; }
 .perfume-visual--hero { aspect-ratio: 1.2; background: #f3eef9; }
 .visual-orbit { position: absolute; width: 78%; aspect-ratio: 1; border: 1px solid #ded1ec; border-radius: 50%; top: 8%; right: -24%; }
@@ -76,9 +63,6 @@
 .bottom-navigation-item.is-active { color: var(--violet); }
 @media (min-width: 768px) {
   .section-shell { width: min(100% - 64px, 1200px); }
-  .header-inner { padding: 14px 24px; }
-  .hero { padding-top: 48px; }
-  .hero-figure { max-width: 640px; margin-inline: auto; }
   .section-space { padding-block: 48px; }
   .product-grid { gap: 28px; }
   .product-brand { font-size: 12px; }
@@ -94,10 +78,6 @@
 }
 @media (min-width: 1024px) {
   .bottom-navigation { display: none; }
-  .hero { display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: 56px; padding-block: 56px 32px; }
-  .hero-copy { text-align: left; }
-  .hero-description { margin: 0; font-size: 16px; }
-  .hero-figure { width: 100%; margin: 0; }
   .perfume-visual--hero { aspect-ratio: 1; }
   .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .personal-selection { padding: 56px 64px; }
