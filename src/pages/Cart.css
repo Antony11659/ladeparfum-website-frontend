@@ -49,7 +49,6 @@
 .cart-error, .cart-item-error { font-size: 13px; color: var(--black); padding: 12px; background: #f6f3f9; border-left: 2px solid var(--gold); border-radius: 6px; margin-block: 12px; overflow-wrap: anywhere; }
 .cart-error .button { margin-top: 12px; }
 .cart-state { padding-block: 24px; color: var(--muted); }
-.cart-page input:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 @media (min-width: 768px) {
   .cart-page { padding-block: 40px 56px; }
   .cart-item { grid-template-columns: 110px minmax(0, 1fr); gap: 24px; }

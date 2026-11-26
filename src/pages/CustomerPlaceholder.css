@@ -1,0 +1,17 @@
+.customer-placeholder {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding-block: var(--space-8);
+}
+
+.customer-placeholder-panel {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  width: min(100%, 480px);
+  text-align: center;
+}
+
+.customer-placeholder-panel > svg { color: var(--color-accent); }
+.customer-placeholder-panel p { color: var(--color-text-secondary); }

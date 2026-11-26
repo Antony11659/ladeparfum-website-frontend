@@ -1,45 +1,52 @@
-import { Link, useMatch } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { catalogNavigation } from '../config/catalogNavigation.js'
 import Icon from './Icon.jsx'
 import './Footer.css'
 
+const catalogLabels = {
+  '': 'Все ароматы',
+  F: 'Женские ароматы',
+  M: 'Мужские ароматы',
+  U: 'Унисекс',
+}
+
 function Footer() {
-  const isHomepage = useMatch('/')
-
-  if (!isHomepage) {
-    return <footer className="site-footer"><p>© 2026 La De Parfum</p></footer>
-  }
-
   return (
-    <footer className="site-footer homepage-footer" lang="ru">
+    <footer className="site-footer" lang="ru">
       <div className="section-shell">
-        <div className="homepage-footer-grid">
-          <div className="homepage-footer-identity">
-            <Link className="homepage-footer-brand" to="/">
+        <div className="footer-grid">
+          <div className="footer-identity">
+            <Link className="footer-brand" to="/">
               LA DE PARFUM
               <span>PERFUME COLLECTION</span>
             </Link>
-            <p>Твой аромат. Твой характер.</p>
+            <p className="footer-tagline">Мир любимых ароматов</p>
+            <p className="footer-description">Парфюмерия для каждого момента вашей жизни.</p>
           </div>
 
           <nav aria-labelledby="footer-catalog-title">
             <h2 id="footer-catalog-title">Каталог</h2>
-            <ul className="homepage-footer-links">
+            <ul className="footer-links">
               {catalogNavigation.map(({ label, to, gender }) => (
-                <li key={to}><Link to={to}>{gender ? label : 'Все ароматы'}</Link></li>
+                <li key={to}><Link to={to}>{catalogLabels[gender] ?? label}</Link></li>
               ))}
             </ul>
           </nav>
 
           <section aria-labelledby="footer-customer-title">
             <h2 id="footer-customer-title">Покупателям</h2>
-            <ul className="homepage-footer-services">
-              <li><Icon name="truck" /><span>Доставка Ozon</span></li>
-              <li><Icon name="shield" /><span>Оплата через Ozon Pay</span></li>
-            </ul>
+            <p className="footer-description">Доступность и стоимость доставки уточняются при оформлении заказа.</p>
           </section>
         </div>
-        <p className="homepage-footer-copyright">© 2026 La De Parfum</p>
+
+        <ul className="footer-services" aria-label="Доставка и оплата">
+          <li><Icon name="truck" /><span>Ozon Доставка</span></li>
+          <li><Icon name="shield" /><span>Ozon Pay</span></li>
+        </ul>
+
+        <div className="footer-bottom">
+          <p>© {new Date().getFullYear()} La De Parfum</p>
+        </div>
       </div>
     </footer>
   )

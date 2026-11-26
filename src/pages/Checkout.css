@@ -12,7 +12,6 @@
 .checkout-page label { display: block; font-size: 14px; margin-bottom: 6px; }
 .checkout-page input, .checkout-page textarea { width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 12px; min-height: 48px; font: inherit; font-size: 16px; background: var(--white); color: var(--black); }
 .checkout-page textarea { resize: vertical; }
-.checkout-page input:focus-visible, .checkout-page textarea:focus-visible, .checkout-page a:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 .checkout-page .button { width: 100%; margin-top: 14px; white-space: normal; overflow-wrap: anywhere; }
 .checkout-page button:disabled { opacity: .55; cursor: not-allowed; }
 .checkout-note { color: var(--muted); font-size: 13px; margin-top: 12px; }

@@ -1,9 +1,15 @@
 import { useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useCart } from '../context/cartContext.js'
 import Icon from './Icon.jsx'
 
 import { catalogNavigation } from '../config/catalogNavigation.js'
+
+const customerLinks = [
+  { to: '/favorites', icon: 'heart', label: 'Избранное' },
+  { to: '/cart', icon: 'bag', label: 'Корзина' },
+  { to: '/profile', icon: 'user', label: 'Профиль' },
+]
 
 function Header() {
   const { cartCount } = useCart()
@@ -51,6 +57,19 @@ function Header() {
           <button className="icon-button" type="submit" aria-label="Найти аромат"><Icon name="search" /></button>
           <input ref={searchInput} key={location.key} type="search" aria-label="Поиск по названию или бренду" placeholder="Поиск ароматов..." defaultValue={search} />
         </form>
+        <nav className="header-customer-navigation" aria-label="Покупателям">
+          {customerLinks.map(({ to, icon, label }) => (
+            <NavLink key={to} to={to} end className="header-customer-link"
+              aria-label={icon === 'bag' ? `Корзина, ${cartCount} шт.` : undefined}
+              onClick={() => setMenuOpen(false)}>
+              <span className="header-customer-icon">
+                <Icon name={icon} />
+                {icon === 'bag' && cartCount > 0 && <span className="cart-badge" aria-hidden="true">{cartCount > 99 ? '99+' : cartCount}</span>}
+              </span>
+              <span>{label}</span>
+            </NavLink>
+          ))}
+        </nav>
       </div>
     </header>
   )

@@ -29,7 +29,6 @@
 .catalog-message { padding: 40px 0; text-align: center; color: var(--muted); }
 .catalog-message .button { margin-top: 20px; }
 .catalog-more { display: flex; margin: 32px auto 0; width: min(100%, 320px); }
-.catalog :is(input, select, summary):focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 @media (min-width: 768px) {
   .catalog { padding-block: 40px 56px; }
   .catalog-search { display: block; max-width: 640px; }
@@ -39,7 +38,7 @@
   .catalog-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 24px; }
 }
 @media (min-width: 1024px) {
-  .catalog.section-shell { width: min(100% - 64px, 1440px); }
+  .catalog.section-shell { width: min(100% - 2 * var(--content-gutter), var(--content-width-wide)); }
   .catalog-search { max-width: none; }
   .catalog-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; align-items: start; }
   .catalog-sidebar { display: block; padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--white); }
