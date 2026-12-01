@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom'
 import { catalogNavigation } from '../config/catalogNavigation.js'
+import { customerInformationNavigation } from '../config/customerInformationNavigation.js'
+import { businessContacts, physicalStore } from '../config/businessInformation.js'
 import Icon from './Icon.jsx'
 import './Footer.css'
 
@@ -22,6 +24,11 @@ function Footer() {
             </Link>
             <p className="footer-tagline">Мир любимых ароматов</p>
             <p className="footer-description">Парфюмерия для каждого момента вашей жизни.</p>
+            <address className="footer-store">
+              <a href={physicalStore.listingUrl} target="_blank" rel="noopener noreferrer">{physicalStore.shortAddress}</a>
+              <span>{physicalStore.hours}</span>
+              <a href={`tel:${businessContacts.phone.number}`}>{businessContacts.phone.display}</a>
+            </address>
           </div>
 
           <nav aria-labelledby="footer-catalog-title">
@@ -33,15 +40,20 @@ function Footer() {
             </ul>
           </nav>
 
-          <section aria-labelledby="footer-customer-title">
+          <nav aria-labelledby="footer-customer-title">
             <h2 id="footer-customer-title">Покупателям</h2>
-            <p className="footer-description">Доступность и стоимость доставки уточняются при оформлении заказа.</p>
-          </section>
+            <ul className="footer-links">
+              {customerInformationNavigation.map(({ title, to }) => <li key={to}><Link to={to}>{title}</Link></li>)}
+            </ul>
+          </nav>
         </div>
 
         <ul className="footer-services" aria-label="Доставка и оплата">
           <li><Icon name="truck" /><span>Ozon Доставка</span></li>
           <li><Icon name="shield" /><span>Ozon Pay</span></li>
+          <li><a className="footer-community-link" href={businessContacts.telegramCommunity.url} target="_blank" rel="noopener noreferrer">
+            <Icon name="telegram" /><span>{businessContacts.telegramCommunity.username}</span>
+          </a></li>
         </ul>
 
         <div className="footer-bottom">

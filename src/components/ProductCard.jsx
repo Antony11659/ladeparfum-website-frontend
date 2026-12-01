@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import FavoriteButton from './FavoriteButton.jsx'
 import Icon from './Icon.jsx'
 import PerfumePlaceholder from './PerfumePlaceholder.jsx'
 
@@ -23,6 +24,7 @@ function ProductCard({ id, brand, name, price, variant, presentation, imageUrl }
             <h3>{name}</h3>
           </div>
         </Link>
+        <FavoriteButton perfumeId={id} className="card-favorite-toggle" />
       </article>
     )
   }
@@ -31,7 +33,7 @@ function ProductCard({ id, brand, name, price, variant, presentation, imageUrl }
     <>
       <div className="product-image">
         {showImage ? <img src={imageUrl} alt={`${brand} ${name}`} loading="lazy" onError={() => setFailedImage(imageUrl)} /> : <PerfumePlaceholder variant={variant} />}
-        {isCatalog ? <span className="icon-button favorite-button" aria-hidden="true"><Icon name="heart" /></span> : <button className="icon-button favorite-button" type="button" aria-label={`В избранное: ${brand} ${name}`}><Icon name="heart" /></button>}
+        {!isCatalog && <FavoriteButton perfumeId={id} className="card-favorite-toggle" />}
         {!isCatalog && <span className="mock-label">МАКЕТ</span>}
       </div>
       <div className="product-info">
@@ -47,6 +49,7 @@ function ProductCard({ id, brand, name, price, variant, presentation, imageUrl }
   return (
     <article className={`product-card${isCatalog ? ' product-card--catalog' : ''}`}>
       {isCatalog ? <Link className="product-card-link" to={`/product/${id}`}>{content}</Link> : content}
+      {isCatalog && <FavoriteButton perfumeId={id} className="card-favorite-toggle" />}
     </article>
   )
 }

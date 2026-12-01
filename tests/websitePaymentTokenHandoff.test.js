@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { env } from 'node:process'
 import { test } from 'node:test'
+import { bottleImages } from '../src/config/bottleImages.js'
 import { validateOzonPaymentUrl } from '../src/services/ozonPaymentUrl.js'
 import { formatRubles } from '../src/services/cartPricing.js'
 
@@ -333,7 +334,7 @@ test('checkout payment UI with all browser requests intercepted', {
       }
       if (url.pathname === '/perfumes/') return route.fulfill({ json: fresh ? [{ id: 1, name: 'Fixture', gender: 'U', brand: { name: 'Fixture' }, images: [], variants: [{ id: 1, volume_ml: 10 }] }] : [] })
       if (url.pathname === '/prices/') return route.fulfill({ json: fresh ? [{ volume_ml: 10, website_price: zeroTotal ? 0 : 1000, discount_price: 800 }] : [] })
-      if (request.resourceType() === 'image' && url.hostname === 's3.twcstorage.ru' && url.pathname.endsWith('/LaDeParfum/Bottles/10.png')) {
+      if (request.resourceType() === 'image' && url.href === bottleImages[10]) {
         return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' })
       }
       if (url.pathname.endsWith('/check-client')) return route.fulfill({ json: { success: true, canBeDelivered: true } })
@@ -381,8 +382,9 @@ test('checkout payment UI with all browser requests intercepted', {
         if (leaveDuring === 'payment') await firstPayment
         const pendingUrl = `${base}/orders${leaveDuring === 'payment' ? '/12/payment' : ''}`
         const response = page.waitForResponse(pendingUrl)
-        await page.locator('header a[href="/cart"]').click()
+        await page.getByRole('banner').getByRole('link', { name: /^Корзина/ }).click()
         await page.waitForURL('**/cart')
+        await page.locator('.cart-page').waitFor()
         if (leaveDuring === 'order') {
           assert.equal(await page.evaluate(() => window.fixtureOrderAborted), true)
           assert.ok(await page.evaluate((key) => localStorage.getItem(key), storageKey))
@@ -538,32 +540,36 @@ test('checkout payment UI with all browser requests intercepted', {
       assert.equal(new URL(page.url()).pathname, '/payment-success')
       await heading(page, 'Платёж обрабатывается').waitFor()
       assert.equal(statusChecks.length, 1)
-      assert.equal(await heading(page, 'Оплата подтверждена').count(), 0)
+      assert.equal(await heading(page, 'Заказ оплачен!').count(), 0)
       await page.reload()
       await heading(page, 'Платёж обрабатывается').waitFor()
       assert.equal(statusChecks.length, 2)
-      const retry = page.getByRole('button', { name: 'Проверить ещё раз' })
+      const retry = page.getByRole('button', { name: 'Проверить статус оплаты' })
       for (let count = 3; count <= 5; count++) {
         await retry.evaluate((button) => { button.click(); button.click() })
-        await heading(page, 'Не удалось проверить оплату').waitFor()
+        await heading(page, 'Статус оплаты недоступен').waitFor()
         assert.equal(statusChecks.length, count)
         assert.ok(await storedContext(page))
-        assert.equal(await heading(page, 'Оплата подтверждена').count(), 0)
+        assert.equal(await heading(page, 'Заказ оплачен!').count(), 0)
       }
       await retry.click()
-      await heading(page, 'Оплата подтверждена').waitFor()
+      await heading(page, 'Заказ оплачен!').waitFor()
       assert.equal(statusChecks.length, 6)
       assert.equal(await storedContext(page), null)
+      assert.equal(await page.getByText(/Номер заказа|WEB-FIXTURE/).count(), 0)
+      await page.reload()
+      await heading(page, 'Не удалось проверить оплату').waitFor()
+      assert.equal(statusChecks.length, 6)
     },
   }))
 
   for (const [reply, text] of [
-    ['paid', 'Оплата подтверждена'],
-    [401, 'Разрешение на проверку оплаты недействительно или истекло'],
-    [403, 'Разрешение на проверку оплаты недействительно или истекло'],
-    ['processing', 'Подготовка платежа ещё обрабатывается'],
-    ['unavailable', 'Платёж недоступен'],
-    ['recovery_required', 'Для проверки платежа нужно больше времени'],
+    ['paid', 'Заказ оплачен!'],
+    [401, 'Не удалось проверить оплату'],
+    [403, 'Не удалось проверить оплату'],
+    ['processing', 'Платёж обрабатывается'],
+    ['unavailable', 'Оплата не завершена'],
+    ['recovery_required', 'Статус оплаты недоступен'],
     ['not_started', 'Оплата ещё не начата'],
   ]) {
     await t.test(`failure route renders authoritative outcome ${reply}`, (subtest) => scenario(subtest, {
@@ -584,10 +590,13 @@ test('checkout payment UI with all browser requests intercepted', {
         if (expired) await page.evaluate(({ key, token }) => {
           sessionStorage.setItem(key, JSON.stringify({ orderId: 12, paymentAccessToken: token, createdAt: Date.now() - 3600001 }))
         }, { key: returnKey, token })
-        await page.goto(resultUrl('/payment-success'))
+        await page.goto(resultUrl('/payment-success?status=paid&orderNumber=FORGED&amount=12345'))
         await heading(page, 'Не удалось проверить оплату').waitFor()
         assert.equal(statusChecks.length, 0)
         assert.equal(await storedContext(page), null)
+        assert.equal(await heading(page, 'Заказ оплачен!').count(), 0)
+        assert.equal(await page.getByRole('button', { name: 'Проверить статус оплаты' }).count(), 0)
+        assert.equal(await page.getByText(/FORGED|12345/).count(), 0)
       },
     }))
   }

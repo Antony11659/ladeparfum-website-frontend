@@ -1,0 +1,59 @@
+.perfume-finder {
+  padding-block: clamp(24px, 5vw, 64px);
+}
+
+.perfume-finder-panel {
+  margin-top: 20px;
+  padding: clamp(16px, 4vw, 36px);
+  border: 1px solid #523477;
+  border-radius: 20px;
+  background: linear-gradient(145deg, #21132d, #100d15 75%);
+}
+
+.perfume-finder-panel h2 {
+  margin: 0 0 16px;
+}
+
+.perfume-finder-progress {
+  margin: 0 0 8px;
+  color: #d8bbff;
+}
+
+.perfume-finder-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 10px;
+}
+
+.perfume-finder-options label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid #634b79;
+  border-radius: 10px;
+  background: #16101d;
+  cursor: pointer;
+}
+
+.perfume-finder-options label:has(:checked) {
+  border-color: #ceabff;
+  background: #412462;
+}
+
+.perfume-finder-options input {
+  margin: 0;
+  accent-color: #ceabff;
+}
+
+.perfume-finder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.perfume-finder .catalog-grid {
+  margin-top: 16px;
+}

@@ -48,6 +48,17 @@
   margin: var(--space-1) auto 0;
 }
 
+.footer-store {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: center;
+  margin-top: var(--space-3);
+  font-style: normal;
+  color: var(--color-text-secondary);
+}
+
+.footer-store a { color: var(--color-text); text-decoration: underline; }
+
 .site-footer h2 {
   margin-bottom: var(--space-2);
   font: 400 clamp(17px, 2.1vw, 22px)/1.2 var(--serif);
@@ -111,9 +122,17 @@
   }
 
   .footer-identity .footer-description { margin-inline: 0; }
+  .footer-store { justify-items: start; }
   .footer-services {
     justify-content: start;
     margin-top: var(--space-6);
   }
   .footer-bottom { text-align: start; }
+}
+
+.footer-community-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
 }

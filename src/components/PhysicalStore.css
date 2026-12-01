@@ -1,0 +1,102 @@
+.physical-store--home {
+  padding-block: var(--space-8);
+}
+
+.physical-store-heading {
+  margin-bottom: var(--space-4);
+}
+
+.physical-store-heading h2 {
+  margin: var(--space-1) 0 var(--space-2);
+  font: 400 clamp(26px, 4vw, 42px)/1.15 var(--serif);
+}
+
+.physical-store-heading p:not(.eyebrow) {
+  color: var(--color-text-secondary);
+}
+
+.physical-store-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.physical-store-details {
+  padding: clamp(16px, 3vw, 28px);
+  border-color: #42305b;
+  background: linear-gradient(135deg, #211336, var(--color-card) 75%);
+}
+
+.physical-store-details h3 {
+  font: 400 26px/1.2 var(--serif);
+}
+
+.physical-store-details dl {
+  display: grid;
+  gap: var(--space-2);
+  margin-block: var(--space-4);
+}
+
+.physical-store-details dt {
+  color: var(--color-text-secondary);
+  font-size: var(--text-small);
+}
+
+.physical-store-details dd {
+  margin: 0;
+}
+
+.physical-store-details a:not(.store-button),
+.physical-store-map > a {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.physical-store-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.physical-store-directions {
+  --color-primary: #6d28d9;
+  --color-primary-hover: #5b21b6;
+  --color-primary-active: #4c1d95;
+  --color-on-primary: #fff;
+}
+
+.physical-store-map {
+  display: flex;
+  flex-direction: column;
+}
+
+.physical-store-map > a {
+  align-self: flex-start;
+  padding: var(--space-3) var(--space-4);
+}
+
+.physical-store-map iframe {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-height: 270px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-elevated);
+}
+
+.physical-store-map iframe:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+@media (min-width: 768px) {
+  .physical-store-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: var(--space-4);
+  }
+
+  .physical-store-map iframe {
+    min-height: 320px;
+  }
+}

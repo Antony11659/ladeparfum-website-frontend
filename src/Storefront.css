@@ -106,8 +106,8 @@
 .home .about h2 em { color: var(--color-text-secondary); }
 .home .section-heading h2,
 .home .category-card h3 { font-family: var(--serif); }
-.home .personal-selection,
 .home .category-card { background: var(--color-card); border: 1px solid var(--color-border); }
+.home .personal-selection { background: linear-gradient(110deg, #100e15 20%, #211336); border: 1px solid #42305b; }
 .home .about { border-color: var(--color-border); }
 
 .site-header :focus-visible,
@@ -118,8 +118,6 @@
 
 .site-header .header-search input:focus-visible { outline: none; }
 
-/* Light product artwork retains its original foreground colors. */
-.home .favorite-button { color: var(--black); }
 
 .hero {
   position: relative;

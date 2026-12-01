@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useCart } from '../context/cartContext.js'
+import { useFavorites } from '../context/favoritesContext.js'
 import Icon from './Icon.jsx'
 
 import { catalogNavigation } from '../config/catalogNavigation.js'
@@ -13,6 +14,7 @@ const customerLinks = [
 
 function Header() {
   const { cartCount } = useCart()
+  const { favoritesCount } = useFavorites()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuButton = useRef(null)
   const searchInput = useRef(null)
@@ -59,11 +61,12 @@ function Header() {
         </form>
         <nav className="header-customer-navigation" aria-label="Покупателям">
           {customerLinks.map(({ to, icon, label }) => (
-            <NavLink key={to} to={to} end className="header-customer-link"
-              aria-label={icon === 'bag' ? `Корзина, ${cartCount} шт.` : undefined}
+            <NavLink key={to} to={to} end={to !== '/profile'} className="header-customer-link"
+              aria-label={icon === 'bag' ? `Корзина, ${cartCount} шт.` : icon === 'heart' ? `Избранное, ${favoritesCount} шт.` : undefined}
               onClick={() => setMenuOpen(false)}>
               <span className="header-customer-icon">
                 <Icon name={icon} />
+                {icon === 'heart' && favoritesCount > 0 && <span className="cart-badge favorites-badge" aria-hidden="true">{favoritesCount > 99 ? '99+' : favoritesCount}</span>}
                 {icon === 'bag' && cartCount > 0 && <span className="cart-badge" aria-hidden="true">{cartCount > 99 ? '99+' : cartCount}</span>}
               </span>
               <span>{label}</span>

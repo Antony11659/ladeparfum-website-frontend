@@ -1,24 +1,49 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useCart } from '../context/cartContext.js'
+import Icon from '../components/Icon.jsx'
 import CartItem from '../components/CartItem.jsx'
 import CartPromo from '../components/CartPromo.jsx'
+import ManualOrderPanel from '../components/ManualOrderPanel.jsx'
+import { businessContacts } from '../config/businessInformation.js'
+import { buildManualOrderMessage } from '../services/manualOrderMessage.js'
 import { fetchPerfumes, fetchPrices } from '../services/perfumeApi.js'
 import { calculateCartTotals, formatRubles, resolveCartLines } from '../services/cartPricing.js'
+import { deliveryConfigured } from '../services/deliveryApi.js'
+import { WEBSITE_OZON_PAY_ENABLED } from '../services/websitePaymentsApi.js'
 import './Cart.css'
 
-const checkoutMethods = [
-  { id: 'ozon', title: 'Ozon Delivery', description: 'Доставка в пункт выдачи Ozon', icon: 'M3 7l9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10' },
-  { id: 'telegram', title: 'Telegram', description: 'Заказ в чате Telegram', icon: 'm3 10 18-6-4 16-5-5-3 3v-6l8-5-10 4-4-1Z' },
-  { id: 'max', title: 'MAX', description: 'Заказ в чате MAX', icon: 'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Zm2 7h10' },
-]
+const orderingMethods = {
+  ozon: { title: 'Ozon Доставка', description: 'Получение в пункте выдачи', icon: 'package', action: 'Оформить заказ' },
+  telegram: { title: 'Telegram', description: 'Заказ через администратора', icon: 'telegram', action: 'Заказать через Telegram', href: businessContacts.telegramSupport.url },
+  max: { title: 'MAX', description: 'Заказ через администратора', icon: 'support', action: 'Заказать через MAX', href: businessContacts.maxSupport.url },
+  phone: { title: 'По телефону', description: businessContacts.phone.display, icon: 'phone', action: 'Позвонить и заказать', href: `tel:${businessContacts.phone.number}` },
+}
 
 function Cart() {
   const { cartItems, cartCount, storageError } = useCart()
   const [data, setData] = useState({ status: 'loading', perfumes: [], prices: [] })
   const [request, setRequest] = useState(0)
-  const [pricingMode, setPricingMode] = useState('website')
-  const [checkoutMethod, setCheckoutMethod] = useState('ozon')
+  const [promo, setPromo] = useState({ pricingMode: 'website', activeCode: null, validationStatus: 'loading' })
+  const [orderingMethod, setOrderingMethod] = useState('ozon')
+  const [messageOpen, setMessageOpen] = useState(false)
+  const promoTransition = useRef(false)
+  const manualAction = useRef(null)
+  const handlePromoChange = useCallback((_mode, details) => {
+    promoTransition.current = false
+    setPromo(details)
+  }, [])
+
+  function markPromoTransition() {
+    promoTransition.current = true
+    setPromo((current) => ({ ...current, validationStatus: 'loading' }))
+    setMessageOpen(false)
+  }
+
+  function closeMessage() {
+    setMessageOpen(false)
+    manualAction.current?.focus()
+  }
   const hasItems = cartItems.length > 0
 
   useEffect(() => {
@@ -36,10 +61,12 @@ function Cart() {
 
   useEffect(() => { window.scrollTo(0, 0) }, [])
 
-  const lines = data.status === 'success' ? resolveCartLines(cartItems, data.perfumes, data.prices, pricingMode) : []
+  const lines = data.status === 'success' ? resolveCartLines(cartItems, data.perfumes, data.prices, promo.pricingMode) : []
   const totals = calculateCartTotals(lines)
-  const selectedMethod = checkoutMethods.find((method) => method.id === checkoutMethod)
-  const canContinue = checkoutMethod === 'ozon' && data.status === 'success' && Boolean(totals)
+  const canContinue = data.status === 'success' && Boolean(totals)
+  const isOzon = orderingMethod === 'ozon'
+  const method = orderingMethods[orderingMethod]
+  const message = isOzon ? null : buildManualOrderMessage({ priceStatus: data.status, lines, totals, promo })
 
   function retry() {
     setData({ status: 'loading', perfumes: [], prices: [] })
@@ -48,58 +75,88 @@ function Cart() {
 
   return (
     <main className="cart-page section-shell" lang="ru">
-      <h1>КОРЗИНА</h1>
+      <nav className="cart-breadcrumb" aria-label="Хлебные крошки">
+        <Link to="/">Главная</Link><span aria-hidden="true">/</span><span aria-current="page">Корзина</span>
+      </nav>
+      <div className="cart-heading">
+        <h1>Корзина</h1>
+        <p role="status">Товары: {cartCount} шт.</p>
+      </div>
       {storageError && <p className="cart-error" role="alert">Не удалось сохранить корзину в браузере. После обновления страницы изменения могут быть потеряны.</p>}
-      {!hasItems ? <div className="cart-empty">
+      {!hasItems ? <section className="store-panel cart-empty">
+        <Icon name="bag" />
         <h2>Ваша корзина пуста</h2>
-        <p>Добавьте ароматы из каталога, чтобы оформить заказ.</p>
-        <Link className="button" to="/catalog">ПЕРЕЙТИ В КАТАЛОГ</Link>
-      </div> : <>
+        <p>Найдите любимые ароматы в нашем каталоге.</p>
+        <Link className="store-button cart-primary" to="/catalog">Перейти в каталог</Link>
+      </section> : <>
         <p className="cart-intro">В корзине — флаконы La De Parfum. Ароматы вдохновлены указанными референсами и не являются оригинальной продукцией этих брендов.</p>
         <div className="cart-layout">
-          <section className="cart-items" aria-labelledby="cart-items-title" aria-busy={data.status === 'loading'}>
-            <h2 id="cart-items-title">ВАШИ ТОВАРЫ</h2>
-            {data.status === 'loading' && <p className="cart-state" role="status">Загружаем товары и актуальные цены…</p>}
-            {data.status === 'error' && <div className="cart-error" role="alert"><p>Не удалось загрузить товары и цены. Сумма заказа недоступна.</p><button className="button" type="button" onClick={retry}>Повторить</button></div>}
-            {data.status === 'success' && lines.map((item) => <CartItem key={item.variantId} item={item} />)}
-            {data.status === 'error' && cartItems.map((item) => <CartItem key={item.variantId} item={{ ...item, error: 'Данные товара временно недоступны.' }} />)}
-          </section>
-          <div className="cart-sidebar">
-            <CartPromo onPricingModeChange={setPricingMode} />
-            <section className="cart-panel cart-summary" aria-labelledby="cart-summary-title">
-              <h2 id="cart-summary-title">ВАШ ЗАКАЗ</h2>
-              <p className="cart-summary-count">Товары ({cartCount} шт.)</p>
-              <dl aria-live="polite">
-                <div><dt>Стоимость товаров</dt><dd>{totals ? formatRubles(totals.subtotal) : 'Недоступна'}</dd></div>
-                <div><dt>Скидка</dt><dd>{totals ? formatRubles(totals.discount === 0 ? 0 : -totals.discount) : 'Недоступна'}</dd></div>
-                <div className="cart-summary-total"><dt>ИТОГО</dt><dd>{totals ? formatRubles(totals.total) : 'Недоступно'}</dd></div>
-              </dl>
-              {data.status === 'success' && !totals && <p className="cart-error" role="alert">Не удалось рассчитать сумму. Проверьте недоступные товары или цены.</p>}
-              <p className="cart-summary-note">Предварительная стоимость. Доставка будет рассчитана при оформлении заказа.</p>
-              <fieldset className="cart-checkout-methods">
-                <legend>Способ оформления заказа</legend>
-                {checkoutMethods.map(({ id, title, description, icon }) => (
-                  <label className="cart-checkout-method" key={id}>
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d={icon} />
-                    </svg>
-                    <span>
-                      <strong id={`cart-method-${id}-title`}>{title}</strong>
-                      <span className="cart-checkout-method-description" id={`cart-method-${id}-description`}>{description}</span>
-                    </span>
-                    <input type="radio" name="checkout-method" value={id} checked={checkoutMethod === id} onChange={() => setCheckoutMethod(id)}
-                      aria-labelledby={`cart-method-${id}-title`} aria-describedby={`cart-method-${id}-description`} />
-                  </label>
-                ))}
-              </fieldset>
-              {canContinue ? <Link className="button cart-checkout" to="/checkout">ОФОРМИТЬ ЗАКАЗ</Link> : <button className="button cart-checkout" type="button" disabled>ОФОРМИТЬ ЗАКАЗ</button>}
-              <p id="cart-checkout-note" className="cart-summary-note" role="status">
-                {checkoutMethod === 'ozon'
-                  ? 'На следующем шаге можно проверить доставку. Оплата пока недоступна.'
-                  : `Оформление заказа через ${selectedMethod.title} скоро будет доступно.`}
-              </p>
+          <div className="cart-left">
+            <section className="cart-items" aria-labelledby="cart-items-title" aria-busy={data.status === 'loading'}>
+              <h2 id="cart-items-title">Ваши товары</h2>
+              {data.status === 'loading' && <div className="store-panel"><p className="store-status store-status--loading" role="status">Загружаем товары и актуальные цены…</p></div>}
+              {data.status === 'error' && <div className="cart-error" role="alert"><p>Не удалось загрузить товары и цены. Сумма заказа недоступна.</p><button className="store-button store-button--secondary" type="button" onClick={retry}>Повторить</button></div>}
+              {data.status === 'success' && lines.map((item) => <CartItem key={item.variantId} item={item} />)}
+              {data.status === 'error' && cartItems.map((item) => <CartItem key={item.variantId} item={{ ...item, error: 'Данные товара временно недоступны.' }} />)}
             </section>
+            <fieldset className="cart-checkout-methods">
+              <legend>Способ оформления заказа</legend>
+              {Object.entries(orderingMethods).map(([value, option]) => (
+                <label className="cart-checkout-method" key={value}>
+                  <Icon name={option.icon} />
+                  <span><strong>{option.title}</strong><span className="cart-method-details">{option.description}</span></span>
+                  <input type="radio" name="checkout-method" value={value} checked={orderingMethod === value} onChange={() => {
+                    setOrderingMethod(value)
+                    setMessageOpen(false)
+                  }} />
+                </label>
+              ))}
+            </fieldset>
           </div>
+          <section className="store-panel cart-summary cart-order-summary" aria-labelledby="cart-summary-title">
+            <h2 id="cart-summary-title">Ваш заказ</h2>
+            <dl aria-live="polite">
+              <div><dt>Товары ({cartCount} шт.)</dt><dd>{totals ? formatRubles(totals.subtotal) : 'Недоступно'}</dd></div>
+              <div><dt>Скидка</dt><dd>{totals ? formatRubles(totals.discount === 0 ? 0 : -totals.discount) : 'Недоступно'}</dd></div>
+            </dl>
+            <CartPromo onPricingModeChange={handlePromoChange} onPricingTransition={markPromoTransition} inline />
+            <dl className="cart-merchandise-total" aria-live="polite">
+              <div><dt>Итого</dt><dd>{totals ? formatRubles(totals.total) : 'Недоступно'}</dd></div>
+            </dl>
+            {data.status === 'success' && !totals && <p className="cart-error" role="alert">Не удалось рассчитать сумму. Проверьте недоступные товары или цены.</p>}
+            {isOzon ? <>
+              <p className="cart-summary-note">
+                {deliveryConfigured
+                  ? 'Доступность и стоимость доставки уточняются при оформлении заказа.'
+                  : 'Проверка доступности и стоимости доставки пока недоступна.'}
+              </p>
+              {canContinue ? <Link className="store-button cart-primary cart-checkout" to="/checkout">{method.action}</Link>
+                : <button className="store-button cart-primary cart-checkout" type="button" disabled>{method.action}</button>}
+              <p className="cart-summary-note cart-payment-note">
+                <Icon name="shield" />
+                {WEBSITE_OZON_PAY_ENABLED
+                  ? (deliveryConfigured ? 'Оплата через Ozon Pay после проверки доставки.' : 'Оплата через Ozon Pay требует проверки доставки.')
+                  : 'Онлайн-оплата отключена.'}
+              </p>
+            </> : <>
+              <p className="cart-summary-note">Условия оплаты и доставки уточнит администратор.</p>
+              {orderingMethod === 'phone' && message ? (
+                <a className="store-button cart-primary cart-checkout" href={method.href}
+                  onClick={(event) => { if (promoTransition.current) event.preventDefault() }}>{method.action}</a>
+              ) : (
+                <button className="store-button cart-primary cart-checkout" type="button" ref={manualAction} disabled={!message}
+                  aria-expanded={orderingMethod !== 'phone' ? Boolean(message && messageOpen) : undefined}
+                  onClick={() => { if (!promoTransition.current) setMessageOpen(true) }}>{method.action}</button>
+              )}
+              {!message && ['loading', 'error'].includes(promo.validationStatus) && (
+                <p className="cart-summary-note">Дождитесь проверки промокода или удалите его.</p>
+              )}
+              {orderingMethod !== 'phone' && messageOpen && message && (
+                <ManualOrderPanel message={message} method={method} onClose={closeMessage}
+                  isPromoTransitioning={() => promoTransition.current} />
+              )}
+            </>}
+          </section>
         </div>
       </>}
     </main>

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import Icon from '../components/Icon.jsx'
 import ProductCard from '../components/ProductCard.jsx'
 import { fetchPerfumes, selectPerfumeImage } from '../services/perfumeApi.js'
 import './Catalog.css'
@@ -25,6 +26,9 @@ function CatalogResults({ initialSearch, initialGender }) {
   const [search, setSearch] = useState(initialSearch)
   const [gender, setGender] = useState(initialGender)
   const [brand, setBrand] = useState('')
+  const [brandSearch, setBrandSearch] = useState('')
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const filterToggle = useRef(null)
   const [sorting, setSorting] = useState('asc')
   const [visibleCount, setVisibleCount] = useState(20)
 
@@ -59,58 +63,104 @@ function CatalogResults({ initialSearch, initialGender }) {
     (sorting === 'asc' ? 1 : -1) * a.name.localeCompare(b.name, ['ru', 'en'])
   ))
 
-  function renderBrandFilter(id, label = 'Бренд') {
+  const brandQuery = brandSearch.trim().toLocaleLowerCase()
+  const matchingBrands = brands.filter((name) => name.toLocaleLowerCase().includes(brandQuery))
+
+  function resetFilters() {
+    setSearch('')
+    setGender('')
+    setBrand('')
+    setBrandSearch('')
+    setVisibleCount(20)
+  }
+
+  function renderGenders(className) {
     return (
-      <div className="catalog-brand-filter">
-        <label htmlFor={id}>{label}</label>
-        <select id={id} value={brand} onChange={(event) => changeFilter(setBrand, event.target.value)}>
-          <option value="">Все бренды</option>
-          {brands.map((name) => <option key={name} value={name}>{name}</option>)}
-        </select>
-        {brand && <button type="button" onClick={() => changeFilter(setBrand, '')}>Сбросить бренд</button>}
+      <div className={className} role="group" aria-label="Для кого">
+        {genders.map(({ value, label }) => (
+          <button key={value} className="store-button store-button--secondary" type="button"
+            aria-pressed={gender === value} onClick={() => changeFilter(setGender, value)}>
+            {label}
+          </button>
+        ))}
       </div>
     )
   }
 
   return (
     <main className="catalog section-shell" lang="ru">
-      <h1>КАТАЛОГ</h1>
+      <nav className="catalog-breadcrumb" aria-label="Хлебные крошки">
+        <Link to="/">Главная</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">Каталог</span>
+      </nav>
+      <h1>Каталог ароматов</h1>
       <label className="catalog-search">
-        <span className="catalog-label">Поиск по названию или бренду</span>
-        <input type="search" placeholder="Поиск аромата..." value={search} onChange={(event) => changeFilter(setSearch, event.target.value)} />
+        <span>Поиск по названию или бренду</span>
+        <input className="store-field" type="search" placeholder="Поиск аромата…" value={search}
+          onChange={(event) => changeFilter(setSearch, event.target.value)} />
       </label>
-      <div className="catalog-genders" role="group" aria-label="Категория аромата">
-        {genders.map((item) => (
-          <button key={item.value} type="button" aria-pressed={gender === item.value} onClick={() => changeFilter(setGender, item.value)}>{item.label}</button>
-        ))}
-      </div>
+
+      {renderGenders('catalog-genders catalog-genders--mobile')}
+
       <div className="catalog-layout">
-        <aside className="catalog-sidebar" aria-labelledby="catalog-filters-title">
-          <h2 id="catalog-filters-title">ФИЛЬТРЫ</h2>
-          {renderBrandFilter('catalog-sidebar-brand', 'Бренды')}
-        </aside>
-        <div className="catalog-products">
-          <div className="catalog-results-header">
-            <p className="catalog-count" role="status">{status === 'loading' ? 'Загрузка ароматов…' : status === 'success' ? perfumeCount(matches.length) : 'Каталог недоступен'}</p>
-            <div className="catalog-controls">
-              <details className="catalog-filters">
-                <summary>Фильтры{brand ? ' · 1' : ''}</summary>
-                {renderBrandFilter('catalog-brand')}
-              </details>
-              <label className="catalog-sort">
-                <span>Сортировка</span>
-                <select value={sorting} onChange={(event) => changeFilter(setSorting, event.target.value)}>
-                  <option value="asc">Название: А–Я</option>
-                  <option value="desc">Название: Я–А</option>
-                </select>
-              </label>
-            </div>
+        <div className="catalog-controls">
+          <button className="store-button store-button--secondary catalog-filter-toggle"
+            type="button" ref={filterToggle} aria-expanded={filtersOpen} aria-controls="catalog-filters"
+            onClick={() => setFiltersOpen((open) => !open)}>
+            <Icon name="filter" /> Фильтры{brand ? ' · 1' : ''}
+          </button>
+          <label className="catalog-sort">
+            <span>Сортировка</span>
+            <select className="store-field" value={sorting} onChange={(event) => changeFilter(setSorting, event.target.value)}>
+              <option value="asc">Название: А–Я</option>
+              <option value="desc">Название: Я–А</option>
+            </select>
+          </label>
+        </div>
+
+        <aside className="store-panel catalog-sidebar" id="catalog-filters"
+          aria-labelledby="catalog-filters-title" data-open={filtersOpen}>
+          <h2 id="catalog-filters-title">Фильтры</h2>
+          <div className="catalog-sidebar-genders">
+            <h3>Для кого</h3>
+            {renderGenders('catalog-genders catalog-genders--sidebar')}
           </div>
-          {status === 'loading' && <div className="catalog-message" role="status">Загружаем каталог ароматов…</div>}
+          <fieldset className="catalog-brand-filter">
+            <legend>Бренды</legend>
+            <label className="catalog-brand-search">
+              <span>Поиск бренда</span>
+              <input className="store-field" type="search" value={brandSearch}
+                onChange={(event) => setBrandSearch(event.target.value)} />
+            </label>
+            <div className="catalog-brand-list">
+              {['', ...matchingBrands].map((name) => (
+                <label key={name}>
+                  <input type="radio" name="catalog-brand" checked={brand === name}
+                    onChange={() => changeFilter(setBrand, name)} />
+                  <span>{name || 'Все бренды'}</span>
+                </label>
+              ))}
+              {status === 'success' && !matchingBrands.length && <p>Бренды не найдены.</p>}
+            </div>
+          </fieldset>
+          <button className="store-button store-button--secondary" type="button"
+            onClick={resetFilters}>Сбросить фильтры</button>
+          <button className="store-button catalog-filter-apply" type="button" onClick={() => {
+            setFiltersOpen(false)
+            filterToggle.current?.focus()
+          }}>Показать ароматы</button>
+        </aside>
+
+        <div className="catalog-products">
+          {status === 'success' && <p className="catalog-count" role="status">{perfumeCount(matches.length)}</p>}
+          {status === 'loading' && <div className="store-panel catalog-message">
+            <p className="store-status store-status--loading" role="status">Загружаем каталог ароматов…</p>
+          </div>}
           {status === 'error' && (
-            <div className="catalog-message" role="alert">
-              <p>Не удалось загрузить каталог. Проверьте подключение к интернету и попробуйте ещё раз.</p>
-              <button className="button" type="button" onClick={() => { setStatus('loading'); setRequest((value) => value + 1) }}>Повторить</button>
+            <div className="store-panel catalog-message" role="alert">
+              <p className="store-status store-status--error">Не удалось загрузить каталог. Проверьте подключение к интернету и попробуйте ещё раз.</p>
+              <button className="store-button store-button--secondary" type="button" onClick={() => { setStatus('loading'); setRequest((value) => value + 1) }}>Повторить</button>
             </div>
           )}
           {status === 'success' && (matches.length ? (
@@ -120,9 +170,9 @@ function CatalogResults({ initialSearch, initialGender }) {
                   <ProductCard id={perfume.id} key={perfume.id} presentation="catalog" brand={perfume.brand.name} name={perfume.name} imageUrl={selectPerfumeImage(perfume.images)} />
                 ))}
               </div>
-              {visibleCount < matches.length && <button className="button catalog-more" type="button" onClick={() => setVisibleCount((count) => count + 20)}>ПОКАЗАТЬ ЕЩЁ</button>}
+              {visibleCount < matches.length && <button className="store-button store-button--secondary catalog-more" type="button" onClick={() => setVisibleCount((count) => count + 20)}>Показать ещё</button>}
             </>
-          ) : <p className="catalog-message">Ароматы не найдены. Попробуйте изменить поиск или фильтры.</p>)}
+          ) : <p className="store-panel catalog-message">Ароматы не найдены. Попробуйте изменить поиск или фильтры.</p>)}
         </div>
       </div>
     </main>

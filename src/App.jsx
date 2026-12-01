@@ -1,16 +1,24 @@
-import { BrowserRouter, Routes, Route, Outlet } from 'react-router-dom'
+import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import ProductDetails from './pages/ProductDetails.jsx'
 import Cart from './pages/Cart.jsx'
 import Checkout from './pages/Checkout.jsx'
 import PaymentResult from './pages/PaymentResult.jsx'
 import Catalog from './pages/Catalog.jsx'
-import CustomerPlaceholder from './pages/CustomerPlaceholder.jsx'
+import { DeliveryAndPayment, Faq } from './pages/CustomerInformation.jsx'
+import { About, Contacts } from './pages/BusinessInformation.jsx'
+import { aboutInformation, contactsInformation, deliveryInformation, faqInformation } from './config/customerInformationNavigation.js'
+import Profile, { PhoneLogin } from './pages/Profile.jsx'
+import { lazy, Suspense } from 'react'
 import Header from './components/Header.jsx'
+import Favorites from './pages/Favorites.jsx'
+import PerfumeFinder from './pages/PerfumeFinder.jsx'
 import Home from './pages/Home.jsx'
 import Footer from './components/Footer.jsx'
 import BottomNavigation from './components/BottomNavigation.jsx'
 import './App.css'
 import './Storefront.css'
+
+const ProfilePreview = import.meta.env.DEV ? lazy(() => import('./pages/ProfilePreview.jsx')) : null
 
 function App() {
   return (
@@ -18,16 +26,23 @@ function App() {
       <Header />
       <Routes>
         <Route path="/" element={<Home />} />
-        <Route path="/favorites" element={<CustomerPlaceholder icon="heart" title="Избранное" message="Здесь будут ваши любимые ароматы." catalogLink />} />
-        <Route path="/profile" element={<CustomerPlaceholder icon="user" title="Личный кабинет" message="Личный кабинет скоро будет доступен." />} />
-        <Route element={<div className="legacy-page"><Outlet /></div>}>
-          <Route path="/catalog" element={<Catalog />} />
-          <Route path="/cart" element={<Cart />} />
-          <Route path="/checkout" element={<Checkout />} />
-          <Route path="/payment-success" element={<PaymentResult />} />
-          <Route path="/payment-failed" element={<PaymentResult />} />
-          <Route path="/product/:id" element={<ProductDetails />} />
+        <Route path="/favorites" element={<Favorites />} />
+        <Route path="/perfume-finder" element={<PerfumeFinder />} />
+        <Route path="/profile">
+          <Route index element={<Profile />} />
+          <Route path="login" element={<PhoneLogin />} />
+          {import.meta.env.DEV && <Route path="preview/:screen?" element={<Suspense fallback={<p className="section-shell" role="status">Загружаем макет…</p>}><ProfilePreview /></Suspense>} />}
         </Route>
+        <Route path={deliveryInformation.to} element={<DeliveryAndPayment />} />
+        <Route path={faqInformation.to} element={<Faq />} />
+        <Route path={contactsInformation.to} element={<Contacts />} />
+        <Route path={aboutInformation.to} element={<About />} />
+        <Route path="/catalog" element={<Catalog />} />
+        <Route path="/product/:id" element={<ProductDetails />} />
+        <Route path="/cart" element={<Cart />} />
+        <Route path="/checkout" element={<Checkout />} />
+        <Route path="/payment-success" element={<PaymentResult />} />
+        <Route path="/payment-failed" element={<PaymentResult />} />
       </Routes>
       <Footer />
       <BottomNavigation />

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, access } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
+import { bottleImages } from '../src/config/bottleImages.js'
 
 // Optional browser dependency: npm run build, then run with Playwright available
 // through the normal Node resolution path (including NODE_PATH).
@@ -100,7 +101,7 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
       }
       if (url.pathname === '/perfumes/') return route.fulfill({ json: [{ id: 1, name: 'Fixture', gender: 'U', brand: { name: 'Fixture' }, images: [], variants: [{ id: 1, volume_ml: 10 }] }] })
       if (url.pathname === '/prices/') return route.fulfill({ json: [{ volume_ml: 10, website_price: 1000, discount_price: 800 }] })
-      if (request.resourceType() === 'image' && url.hostname === 's3.twcstorage.ru' && url.pathname.endsWith('/LaDeParfum/Bottles/10.png')) {
+      if (request.resourceType() === 'image' && url.href === bottleImages[10]) {
         return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' })
       }
       if (url.pathname === '/promo/activate') return promoReply(route)
@@ -166,6 +167,17 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     }
   }
 
+  await t.test('cart phone ordering links to the official number without submitting an order', async () => {
+    const { page, orders } = await fixture()
+    await page.goto('https://checkout.fixture.test/cart')
+    await page.getByRole('radio', { name: /По телефону/ }).check()
+    const call = page.getByRole('link', { name: 'Позвонить и заказать' })
+    await call.waitFor()
+    assert.equal(await call.getAttribute('href'), 'tel:+79771558524')
+    assert.match(await page.locator('.cart-page').innerText(), /\+7 \(977\) 155-85-24/)
+    assert.equal(orders.length, 0)
+  })
+
   await t.test('success uses trusted backend total, clears matching attempt/cart, remains visible', async () => {
     const f = await fixture()
     assert.equal(await f.button.isDisabled(), true)
@@ -183,15 +195,15 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
 
   await t.test('same-tick duplicate clicks send once and disable controls', async () => {
     const f = await fixture()
-    let held
-    f.reply((route) => { held = route })
+    const held = new Promise((resolve) => f.reply(resolve))
     await f.ready()
     await f.button.evaluate((button) => { button.click(); button.click() })
     await f.page.getByText('Создаём заказ… Не закрывайте страницу.', { exact: true }).waitFor()
+    const route = await held
     assert.equal(f.orders.length, 1)
     assert.equal(await f.page.getByLabel('Ваше имя', { exact: true }).isDisabled(), true)
     assert.equal(await f.recovery.isDisabled(), true)
-    await held.fulfill({ status: 201, json: success })
+    await route.fulfill({ status: 201, json: success })
     await f.page.getByRole('heading', { name: 'Заказ № WEB-FIXTURE создан' }).waitFor()
     assert.equal(f.orders.length, 1)
   })
@@ -296,7 +308,7 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     await f.page.getByText('Доставка доступна', { exact: true }).waitFor()
     let promoRoute
     f.promoReply((route) => { promoRoute = route })
-    await f.page.getByRole('button', { name: 'Есть промокод?' }).click()
+    await f.page.getByLabel('Введите промокод', { exact: true }).waitFor()
     assert.equal(await f.button.isEnabled(), true)
     await f.page.getByLabel('Введите промокод', { exact: true }).fill('CODE')
     // Dispatch promo validation and order confirmation in one JavaScript turn.
@@ -319,25 +331,26 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     await f.page.getByText('Доставка доступна', { exact: true }).waitFor()
     assert.equal(f.pickupChecks.length, 2)
     assert.deepEqual(f.estimates.map(({ declaredValue }) => declaredValue), [2000, 2000, 1600])
-    await f.page.getByRole('button', { name: 'Изменить промокод' }).click()
+    assert.equal(await f.page.getByRole('button', { name: /Изменить|Удалить промокод/ }).count(), 0)
     assert.equal(await f.button.isEnabled(), true)
     await f.button.click()
     await f.page.getByRole('heading', { name: 'Заказ № WEB-FIXTURE создан' }).waitFor()
     assert.equal(JSON.parse(f.orders[0].body).promoCode, 'CODE')
   })
 
-  await t.test('promo disclosure preserves validated discounts across cart and checkout', async () => {
+  await t.test('visible cart promo input preserves validated discounts across cart and checkout', async () => {
     const f = await fixture()
     const input = f.page.getByLabel('Введите промокод', { exact: true })
-    const apply = f.page.getByRole('button', { name: 'ПРИМЕНИТЬ', exact: true })
+    const apply = f.page.getByRole('button', { name: 'Применить', exact: true })
     const applied = f.page.getByText('Промокод применён', { exact: true })
     const promoKey = 'ladeparfum_promo_v1'
     const readCode = () => f.page.evaluate((key) => localStorage.getItem(key), promoKey)
 
     await f.page.getByRole('link', { name: 'Вернуться в корзину' }).click()
     await f.page.waitForURL('**/cart')
-    assert.equal(await input.count(), 0)
-    await f.page.getByRole('button', { name: 'Есть промокод?' }).click()
+    await f.page.locator('.cart-page').waitFor()
+    await input.waitFor()
+    assert.equal(await f.page.getByRole('button', { name: 'Есть промокод?' }).count(), 0)
     f.promoReply((route) => route.fulfill({ status: 400, json: {} }))
     await input.fill('INVALID')
     await apply.click()
@@ -353,7 +366,7 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     assert.equal(await readCode(), 'VALID')
     const discount = f.page.locator('dl > div').filter({ hasText: /Скидка/ }).locator('dd')
     await discount.filter({ hasText: /^-400\s*₽$/ }).waitFor()
-    await f.page.getByRole('link', { name: 'ОФОРМИТЬ ЗАКАЗ', exact: true }).click()
+    await f.page.getByRole('link', { name: 'Оформить заказ', exact: true }).click()
     await f.page.waitForURL('**/checkout')
     await applied.waitFor()
     assert.equal(await input.count(), 0)
@@ -366,10 +379,22 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     assert.equal(await input.inputValue(), '')
     assert.equal(await readCode(), null)
     await discount.filter({ hasText: /^0\s*₽$/ }).waitFor()
-    await f.page.getByRole('link', { name: 'ОФОРМИТЬ ЗАКАЗ', exact: true }).click()
+    await f.page.getByRole('link', { name: 'Оформить заказ', exact: true }).click()
     await f.page.waitForURL('**/checkout')
-    await f.page.getByRole('button', { name: 'Есть промокод?' }).waitFor()
+    await f.page.getByRole('heading', { name: 'Оформление заказа', exact: true }).waitFor()
+    await input.waitFor()
     assert.equal(await applied.count(), 0)
+    await input.fill('valid')
+    await apply.click()
+    await applied.waitFor()
+    assert.equal(await input.count(), 0)
+    f.promoReply((route) => route.fulfill({ status: 400, json: {} }))
+    await f.page.reload()
+    await f.page.getByText(/Промокод недействителен/).waitFor()
+    await input.waitFor()
+    assert.equal(await applied.count(), 0)
+    assert.equal(await readCode(), null)
+    await discount.filter({ hasText: /^0\s*₽$/ }).waitFor()
   })
 
   await t.test('corrupted storage blocks submission and remains untouched', async () => {
@@ -400,7 +425,7 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     await f.page.waitForTimeout(450)
     assert.deepEqual(f.clientChecks, [])
     await phone.pressSequentially('1234567')
-    const verified = f.page.getByText('Контактные данные проверены. Выберите пункт выдачи Ozon.')
+    const verified = f.page.getByText('Доставка Ozon доступна.')
     await verified.waitFor()
     assert.deepEqual(f.clientChecks, [{ phone: '+79991234567' }])
     await phone.blur()
@@ -454,7 +479,7 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     await held.abort()
     f.clientReply((route) => route.fulfill({ json: { success: true, canBeDelivered: true } }))
     await f.page.getByRole('button', { name: 'Повторить проверку', exact: true }).click()
-    await f.page.getByText('Контактные данные проверены. Выберите пункт выдачи Ozon.').waitFor()
+    await f.page.getByText('Доставка Ozon доступна.').waitFor()
     assert.deepEqual(f.clientChecks, [{ phone: '+79991234567' }, { phone: '+79991234567' }])
   })
 

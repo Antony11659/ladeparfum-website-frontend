@@ -1,20 +1,66 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import Icon from '../components/Icon.jsx'
 import { getWebsitePaymentStatus, WEBSITE_OZON_PAY_ENABLED } from '../services/websitePaymentsApi.js'
 import { clearPaymentReturnContext, readPaymentReturnContext } from '../services/paymentReturnContext.js'
 
-const messages = {
-  checking: 'Проверяем оплату…',
-  disabled: 'Проверка оплаты пока недоступна',
-  missing: 'Не удалось проверить оплату',
-  authorization: 'Разрешение на проверку оплаты недействительно или истекло',
-  error: 'Не удалось проверить оплату',
-  paid: 'Оплата подтверждена',
-  pending: 'Платёж обрабатывается',
-  processing: 'Подготовка платежа ещё обрабатывается',
-  recovery_required: 'Для проверки платежа нужно больше времени',
-  unavailable: 'Платёж недоступен',
-  not_started: 'Оплата ещё не начата',
+import './PaymentResult.css'
+
+const presentations = {
+  checking: {
+    title: 'Проверяем оплату…',
+    description: 'Запрашиваем текущий статус платежа.',
+    icon: 'clock',
+    tone: 'neutral',
+  },
+  disabled: {
+    title: 'Проверка оплаты пока недоступна',
+    description: 'Сейчас получить информацию об оплате через сайт невозможно.',
+  },
+  missing: {
+    title: 'Не удалось проверить оплату',
+    description: 'Откройте страницу в той же вкладке, где была подготовлена оплата. Срок проверки мог истечь.',
+  },
+  authorization: {
+    title: 'Не удалось проверить оплату',
+    description: 'Срок проверки мог истечь. Сейчас получить информацию об оплате в этой вкладке невозможно.',
+  },
+  error: {
+    title: 'Статус оплаты недоступен',
+    description: 'Не удалось получить информацию об оплате. Это не означает, что платёж не прошёл.',
+  },
+  paid: {
+    title: 'Заказ оплачен!',
+    description: 'Спасибо за покупку в La De Parfum.',
+    icon: 'check',
+    tone: 'success',
+  },
+  pending: {
+    title: 'Платёж обрабатывается',
+    description: 'Ожидаем подтверждение оплаты. Не оплачивайте заказ повторно.',
+    icon: 'clock',
+    tone: 'warning',
+  },
+  processing: {
+    title: 'Платёж обрабатывается',
+    description: 'Подготовка платежа ещё продолжается. Проверьте статус позже.',
+    icon: 'clock',
+    tone: 'warning',
+  },
+  recovery_required: {
+    title: 'Статус оплаты недоступен',
+    description: 'Для проверки платежа нужно больше времени. Проверьте статус позже.',
+  },
+  unavailable: {
+    title: 'Оплата не завершена',
+    description: 'Платёж отменён, истёк или был возвращён. Точная причина в статусе не указана.',
+    icon: 'info',
+    tone: 'error',
+  },
+  not_started: {
+    title: 'Оплата ещё не начата',
+    description: 'По данным сервиса, платёж для заказа ещё не был подготовлен.',
+  },
 }
 
 async function checkPayment() {
@@ -51,16 +97,39 @@ export default function PaymentResult() {
   }
 
   const canRetry = !['paid', 'disabled', 'missing', 'authorization'].includes(status)
-  return <main className="checkout-page section-shell" lang="ru">
-    <h1>СТАТУС ОПЛАТЫ</h1>
-    <section className="cart-panel checkout-order-success">
-      <div role="status">
-        <h2>{messages[status]}</h2>
-        {status === 'missing' && <p>Откройте страницу в той же вкладке, где была подготовлена оплата. Срок проверки мог истечь.</p>}
-        {status === 'recovery_required' && <p>Попробуйте проверить статус позже или обратитесь за помощью.</p>}
-      </div>
-      {canRetry && <button className="button" type="button" disabled={status === 'checking'} onClick={retry}>Проверить ещё раз</button>}
-      <Link className="button" to="/catalog">ПЕРЕЙТИ В КАТАЛОГ</Link>
-    </section>
-  </main>
+  const { title, description, icon = 'info', tone = 'neutral' } = presentations[status]
+
+  return (
+    <main className="payment-result section-shell" lang="ru">
+      <section className="store-panel payment-result-card" aria-labelledby="payment-result-title">
+        <div className="payment-result-status" role="status">
+          <span className={`payment-result-icon payment-result-icon--${tone}`}><Icon name={icon} /></span>
+          <h1 id="payment-result-title">{title}</h1>
+          <p>{description}</p>
+        </div>
+
+        {status === 'paid' && (
+          <div className="payment-result-next">
+            <h2>Что дальше?</h2>
+            <p>Оплата подтверждена. Следующий этап — подготовка заказа к доставке.</p>
+          </div>
+        )}
+        {status === 'unavailable' && (
+          <p className="payment-result-next">Если деньги были списаны, не оплачивайте заказ повторно до уточнения статуса.</p>
+        )}
+
+        <p className="payment-result-provider"><Icon name="shield" /> {status === 'paid' ? 'Способ оплаты: Ozon Pay' : 'Ozon Pay'}</p>
+        <div className="payment-result-actions">
+          {canRetry && (
+            <button className="store-button payment-result-primary" type="button" disabled={status === 'checking'} onClick={retry}>
+              Проверить статус оплаты
+            </button>
+          )}
+          <Link className={`store-button ${canRetry ? 'store-button--secondary' : 'payment-result-primary'}`} to="/catalog">
+            {status === 'paid' ? 'Продолжить покупки' : 'Перейти в каталог'}
+          </Link>
+        </div>
+      </section>
+    </main>
+  )
 }

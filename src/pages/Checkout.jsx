@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useCart } from '../context/cartContext.js'
+import Icon from '../components/Icon.jsx'
+import CartItemImage from '../components/CartItemImage.jsx'
 import CartPromo from '../components/CartPromo.jsx'
 import { fetchPerfumes, fetchPrices } from '../services/perfumeApi.js'
 import { calculateCartTotals, formatRubles, resolveCartLines } from '../services/cartPricing.js'
@@ -353,57 +355,61 @@ function Checkout() {
     }
   }
 
-  const stateMessage = (state) => state.status === 'error' ? <p className="cart-error" role="alert">{state.message}</p> : state.status === 'loading' ? <p role="status">Проверяем…</p> : null
+  const stateMessage = (state) => state.status === 'error' ? <p className="cart-error" role="alert">{state.message}</p> : state.status === 'loading' ? <p className="store-status store-status--loading checkout-feedback" role="status">Проверяем…</p> : null
 
-  return <main className="checkout-page section-shell" lang="ru">
-    <h1>ОФОРМЛЕНИЕ ЗАКАЗА</h1>
-    {orderState.status === 'success' ? <section className="cart-panel checkout-order-success" role="status">
+  return <main className="checkout-page checkout-redesign section-shell" lang="ru">
+    <Link className="checkout-back" to="/cart">Вернуться в корзину</Link>
+    <nav className="checkout-breadcrumb" aria-label="Хлебные крошки">
+      <Link to="/">Главная</Link><span aria-hidden="true">/</span>
+      <Link to="/cart" aria-label="Вернуться в корзину">Корзина</Link><span aria-hidden="true">/</span><span aria-current="page">Оформление заказа</span>
+    </nav>
+    <h1>Оформление заказа</h1>
+    {orderState.status === 'success' ? <section className="store-panel checkout-order-success" role="status">
       <h2>Заказ № {orderState.order.orderNumber} создан</h2>
       <p>Итого: {formatRubles(orderState.order.total)}</p>
       <p>Заказ ещё не оплачен.</p>
       {canPay && <>
-        {orderState.amountChanged && paymentState.status === 'idle' && <p>Итоговая сумма изменилась. Подтвердите оплату по новой сумме.</p>}
-        <button type="button" className="button" disabled={['loading', 'success', 'blocked'].includes(paymentState.status)} onClick={() => initializePayment(orderState)}>Оплатить {formatRubles(orderState.order.total)}</button>
-        {paymentState.status === 'loading' && <p>Подготавливаем оплату…</p>}
+        {orderState.amountChanged && paymentState.status === 'idle' && <p className="store-status store-status--warning">Итоговая сумма изменилась. Подтвердите оплату по новой сумме.</p>}
+        <button type="button" className="store-button checkout-primary" disabled={['loading', 'success', 'blocked'].includes(paymentState.status)} onClick={() => initializePayment(orderState)}>Оплатить {formatRubles(orderState.order.total)}</button>
+        {paymentState.status === 'loading' && <p className="store-status store-status--loading" role="status">Подготавливаем оплату…</p>}
         {paymentState.status === 'success' && <p>Оплата подготовлена.</p>}
         {(paymentState.status === 'success' || paymentState.canCheck)
-          && <Link className="button" to="/payment-success">Проверить статус оплаты</Link>}
+          && <Link className="store-button checkout-primary" to="/payment-success">Проверить статус оплаты</Link>}
         {['error', 'blocked'].includes(paymentState.status) && <p className="cart-error" role="alert">{paymentState.message}</p>}
       </>}
       {(orderState.cleanupWarning || storageError) && <p className="cart-error">Заказ создан, но не удалось полностью очистить локальные данные. Не оформляйте его повторно.</p>}
-      <Link className="button" to="/catalog">ПЕРЕЙТИ В КАТАЛОГ</Link>
+      <Link className="store-button checkout-primary" to="/catalog">ПЕРЕЙТИ В КАТАЛОГ</Link>
     </section> : <>
-    {pending.status === 'error' && <section className="cart-panel" role="alert"><p>Не удалось восстановить незавершённый запрос: хранилище недоступно или данные повреждены. Новый заказ заблокирован, чтобы избежать дубликата.</p><button type="button" className="button" onClick={() => setPending(recoverAttempt())}>ПОВТОРИТЬ ПРОВЕРКУ ХРАНИЛИЩА</button></section>}
-    {pending.attempt && <section className="cart-panel checkout-recovery">
+    {pending.status === 'error' && <section className="store-panel" role="alert"><p>Не удалось восстановить незавершённый запрос: хранилище недоступно или данные повреждены. Новый заказ заблокирован, чтобы избежать дубликата.</p><button type="button" className="store-button checkout-primary" onClick={() => setPending(recoverAttempt())}>ПОВТОРИТЬ ПРОВЕРКУ ХРАНИЛИЩА</button></section>}
+    {pending.attempt && <section className="store-panel checkout-recovery">
       <h2>НЕЗАВЕРШЁННЫЙ ЗАПРОС</h2>
       <p>Сохранён исходный запрос. Повторная отправка использует те же данные и ключ, даже если форма или корзина изменились.</p>
       <p className="checkout-note">Имя, телефон и адрес хранятся в этом браузере для восстановления запроса. На общем устройстве они доступны другим пользователям и скриптам сайта.</p>
-      <button type="button" className="button" disabled={submitting} onClick={() => submitOrder(true)}>ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС</button>
+      <button type="button" className="store-button checkout-primary" disabled={submitting} onClick={() => submitOrder(true)}>ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС</button>
     </section>}
-    {submitting && <p role="status">Создаём заказ… Не закрывайте страницу.</p>}
-    {orderState.status === 'error' && <div className="cart-error" role="alert"><p>{orderState.message}</p>{orderState.retryAfter && <p>Retry-After: {orderState.retryAfter}</p>}</div>}
-    {!hasItems ? <div className="cart-empty"><h2>Ваша корзина пуста</h2><p>Добавьте ароматы, чтобы перейти к оформлению.</p><Link className="button" to="/catalog">ПЕРЕЙТИ В КАТАЛОГ</Link></div> : <>
-      <Link className="checkout-back" to="/cart">Вернуться в корзину</Link>
+    {submitting && <p className="store-status store-status--loading checkout-feedback" role="status">Создаём заказ… Не закрывайте страницу.</p>}
+    {orderState.status === 'error' && <div className="cart-error" role="alert"><p>{orderState.message}</p>{orderState.retryAfter && <p>Подождите немного перед повторной попыткой.</p>}</div>}
+    {!hasItems ? <div className="cart-empty"><h2>Ваша корзина пуста</h2><p>Добавьте ароматы, чтобы перейти к оформлению.</p><Link className="store-button checkout-primary" to="/catalog">ПЕРЕЙТИ В КАТАЛОГ</Link></div> : <>
       {storageError && <p className="cart-error" role="alert">Не удалось сохранить корзину в браузере.</p>}
       <fieldset className="checkout-layout checkout-fields" disabled={submitting}><div className="checkout-details">
-        <section className="cart-panel"><h2>КОНТАКТНЫЕ ДАННЫЕ</h2>
+        <section className="store-panel"><h2 className="checkout-step"><span aria-hidden="true">1</span> Контактные данные</h2>
           <form onSubmit={(event) => event.preventDefault()} noValidate>
-            <label htmlFor="checkout-name">Ваше имя</label><input id="checkout-name" autoComplete="given-name" required maxLength={100} value={name} aria-invalid={Boolean(contactTouched.name && !contactName)} onBlur={() => setContactTouched((current) => ({ ...current, name: true }))} onChange={(event) => {
+            <label htmlFor="checkout-name">Ваше имя</label><input className="store-field" id="checkout-name" autoComplete="given-name" required maxLength={100} value={name} aria-invalid={Boolean(contactTouched.name && !contactName)} onBlur={() => setContactTouched((current) => ({ ...current, name: true }))} onChange={(event) => {
               const value = event.target.value
               setName(value)
               if (value.trim() !== contactName) resetCustomerVerification()
             }} />
             {contactTouched.name && !contactName && <p className="checkout-field-error" role="alert">Введите ваше имя.</p>}
-            <label htmlFor="checkout-phone">Телефон</label><input id="checkout-phone" type="tel" autoComplete="tel" inputMode="tel" placeholder="+7 (999) 123-45-67" required maxLength={24} value={phone} aria-invalid={Boolean(contactTouched.phone && !phoneValue)} onBlur={normalizePhoneOnBlur} onChange={(event) => {
+            <label htmlFor="checkout-phone">Телефон</label><input className="store-field" id="checkout-phone" type="tel" autoComplete="tel" inputMode="tel" placeholder="+7 (999) 123-45-67" required maxLength={24} value={phone} aria-invalid={Boolean(contactTouched.phone && !phoneValue)} onBlur={normalizePhoneOnBlur} onChange={(event) => {
               const value = event.target.value
               setPhone(value)
               if (normalizeRussianPhone(value) !== phoneValue) resetCustomerVerification()
             }} />
             {contactTouched.phone && !phoneValue && <p className="checkout-field-error" role="alert">Введите российский номер: +7 или 8 и ещё 10 цифр.</p>}
-            <label htmlFor="checkout-comment">Комментарий к заказу (необязательно)</label><textarea id="checkout-comment" maxLength={2000} rows={3} value={comment} onChange={(event) => setComment(event.target.value)} />
+            <label htmlFor="checkout-comment">Комментарий к заказу (необязательно)</label><textarea className="store-field" id="checkout-comment" maxLength={2000} rows={3} value={comment} onChange={(event) => setComment(event.target.value)} />
           </form>
-          {client.status === 'loading' && <p className="checkout-note" role="status">Проверяем доступность доставки Ozon…</p>}
-          {eligible && <p className="checkout-note" role="status">Контактные данные проверены. Выберите пункт выдачи Ozon.</p>}
+          {client.status === 'loading' && <p className="store-status store-status--loading checkout-feedback" role="status">Проверяем доступность доставки Ozon…</p>}
+          {eligible && <p className="store-status store-status--success checkout-feedback" role="status">Доставка Ozon доступна.</p>}
           {client.status === 'ineligible' && <p className="cart-error" role="alert">Доставка Ozon для этого номера недоступна. Проверьте номер или попробуйте позже.</p>}
           {client.status === 'error' && <>
             {stateMessage(client)}
@@ -411,17 +417,17 @@ function Checkout() {
           </>}
           {!deliveryConfigured && <p className="cart-error" role="alert">Сервис доставки пока не настроен. Проверка адреса и стоимости временно недоступна.</p>}
         </section>
-        <section className="cart-panel"><h2>ДОСТАВКА OZON</h2>
+        <section className="store-panel"><h2 className="checkout-step"><span aria-hidden="true">2</span> Пункт выдачи Ozon</h2>
           {!eligible && <p className="checkout-note" id="checkout-eligibility-help">Поиск пункта выдачи доступен после проверки имени и телефона.</p>}
           <fieldset className="checkout-fields" aria-label="Пункт выдачи Ozon" aria-describedby={!eligible ? 'checkout-eligibility-help' : undefined} disabled={!eligible}>
             <label htmlFor="checkout-address">Адрес для поиска пункта выдачи</label>
-            <input id="checkout-address" autoComplete="off" value={address} onChange={(event) => { invalidate(); setSelected(null); setSuggestions(idle); setAddress(event.target.value) }} aria-describedby="checkout-address-help" />
+            <input className="store-field" id="checkout-address" autoComplete="off" value={address} onChange={(event) => { invalidate(); setSelected(null); setSuggestions(idle); setAddress(event.target.value) }} aria-describedby="checkout-address-help" />
             <p id="checkout-address-help" className="checkout-note">Введите не менее двух символов и выберите адрес из списка.</p>
             {stateMessage(suggestions)}
             {suggestions.status === 'error' && <button className="cart-text-button" onClick={() => setAddressAttempt((value) => value + 1)}>Повторить поиск</button>}
             {suggestions.status === 'success' && !selected && (suggestions.items.length ? <ul className="checkout-suggestions" aria-label="Варианты адреса">{suggestions.items.map((item, index) => <li key={`${item.address}-${index}`}><button type="button" onClick={() => { invalidate(); setSelected(item); setAddress(item.address); setCity(typeof item.city === 'string' ? item.city.trim() : ''); setSuggestions(idle) }}>{item.address}</button></li>)}</ul> : <p role="status">Адреса не найдены. Уточните запрос.</p>)}
             <label htmlFor="checkout-city">Город или населённый пункт</label>
-            <input id="checkout-city" name="city" autoComplete="address-level2" required maxLength={200} value={city} aria-invalid={Boolean(selected && !cityValue)} aria-describedby={selected && !cityValue ? 'checkout-city-help checkout-city-error' : 'checkout-city-help'} onChange={(event) => {
+            <input className="store-field" id="checkout-city" name="city" autoComplete="address-level2" required maxLength={200} value={city} aria-invalid={Boolean(selected && !cityValue)} aria-describedby={selected && !cityValue ? 'checkout-city-help checkout-city-error' : 'checkout-city-help'} onChange={(event) => {
               const value = event.target.value
               setCity(value)
               if (value.trim() !== cityValue) invalidate()
@@ -447,20 +453,49 @@ function Checkout() {
             {delivery && <div className="checkout-delivery" role="status"><p>Доставка доступна</p>{Number.isFinite(delivery.estimatedDeliveryDays) && <p>Ориентировочный срок: {delivery.estimatedDeliveryDays} дн.</p>}<p>Стоимость доставки: {formatRubles(delivery.customerDeliveryPrice)}</p></div>}
           </fieldset>
         </section>
+        <section className="store-panel">
+          <h2 className="checkout-step"><span aria-hidden="true">3</span> Оплата</h2>
+          {WEBSITE_OZON_PAY_ENABLED ? (
+            <div className="checkout-payment-method">
+              <Icon name="shield" />
+              <div><strong>Ozon Pay</strong><p>Онлайн-оплата заказа</p></div>
+              <span className="checkout-payment-selected" aria-label="Выбранный способ оплаты"><Icon name="check" /></span>
+            </div>
+          ) : <p className="checkout-note">Онлайн-оплата отключена. Подтверждение создаёт неоплаченный заказ.</p>}
+        </section>
       </div><aside className="checkout-sidebar">
-        <div onClickCapture={markPromoTransition} onSubmitCapture={markPromoTransition}><CartPromo onPricingModeChange={handlePromoChange} /></div>
-        <section className="cart-panel cart-summary"><h2>ВАШ ЗАКАЗ</h2><p>Товары ({cartCount} шт.)</p>
+        <section className="store-panel cart-summary checkout-summary">
+          <h2>Ваш заказ</h2>
+          <p className="checkout-note">Товары ({cartCount} шт.)</p>
+          {lines.length > 0 && <ul className="checkout-products">
+            {lines.map((line) => <li key={line.variantId}>
+              <CartItemImage volume={line.variant?.volume_ml} />
+              <div>
+                <p>{line.product?.name ?? 'Товар недоступен'}</p>
+                <p className="checkout-product-meta">{line.variant && `${line.variant.volume_ml} мл · `}{line.quantity} шт.</p>
+                {line.error && <p className="checkout-field-error">{line.error}</p>}
+              </div>
+              {!line.error && <strong>{formatRubles(line.lineTotal)}</strong>}
+            </li>)}
+          </ul>}
           {data.status === 'loading' && <p role="status">Загружаем актуальные цены…</p>}
           {(data.status === 'error' || (data.status === 'success' && !totals)) && <div className="cart-error" role="alert"><p>Не удалось рассчитать стоимость товаров. Проверьте корзину или повторите загрузку.</p><button type="button" className="cart-text-button" onClick={() => { setData({ status: 'loading' }); setAttempt((value) => value + 1) }}>Повторить</button></div>}
-          <dl><div><dt>Стоимость товаров</dt><dd>{totals ? formatRubles(totals.subtotal) : 'Недоступна'}</dd></div><div><dt>Скидка по промокоду</dt><dd>{totals ? formatRubles(-totals.discount) : 'Недоступна'}</dd></div><div><dt>Доставка</dt><dd>{delivery ? formatRubles(delivery.customerDeliveryPrice) : 'Не рассчитана'}</dd></div><div className="cart-summary-total"><dt>ПРЕДВАРИТЕЛЬНО ИТОГО</dt><dd>{Number.isFinite(preliminaryTotal) ? formatRubles(preliminaryTotal) : 'Не рассчитано'}</dd></div></dl>
-          <p className="checkout-note">Предварительная оценка. Окончательная сумма будет подтверждена при оформлении заказа.</p>
-        </section>
-        <section className="cart-panel"><h2>ПОДТВЕРЖДЕНИЕ ЗАКАЗА</h2>
-          <button className="button" type="button" disabled={!checkoutReady || (WEBSITE_OZON_PAY_ENABLED && !payableTotal)} onClick={() => submitOrder()}>
+          <dl aria-live="polite">
+            <div><dt>Товары</dt><dd>{totals ? formatRubles(totals.subtotal) : 'Недоступно'}</dd></div>
+            <div><dt>Скидка</dt><dd>{totals ? formatRubles(totals.discount === 0 ? 0 : -totals.discount) : 'Недоступно'}</dd></div>
+            <div><dt>Доставка</dt><dd>{delivery ? formatRubles(delivery.customerDeliveryPrice) : 'Не рассчитана'}</dd></div>
+          </dl>
+          <div onClickCapture={markPromoTransition} onSubmitCapture={markPromoTransition}>
+            <CartPromo onPricingModeChange={handlePromoChange} checkout />
+          </div>
+          <dl className="checkout-total" aria-live="polite">
+            <div><dt>{WEBSITE_OZON_PAY_ENABLED ? 'К оплате' : 'Итого'}</dt><dd>{checkoutReady && (!WEBSITE_OZON_PAY_ENABLED || payableTotal) ? formatRubles(preliminaryTotal) : 'Не рассчитано'}</dd></div>
+          </dl>
+          <button className="store-button checkout-primary" type="button" disabled={!checkoutReady || (WEBSITE_OZON_PAY_ENABLED && !payableTotal)} onClick={() => submitOrder()}>
             {WEBSITE_OZON_PAY_ENABLED ? (checkoutReady && payableTotal ? `Оплатить ${formatRubles(preliminaryTotal)}` : 'Оплатить') : 'ПОДТВЕРДИТЬ ЗАКАЗ'}
           </button>
-          <p className="checkout-note">Заполните контакты, выберите адрес и дождитесь расчёта доставки. Промокод должен быть проверен или удалён. Недействительный код не используется.</p>
-          <p className="checkout-note">{WEBSITE_OZON_PAY_ENABLED ? 'После подтверждения суммы откроется страница оплаты Ozon.' : 'Подтверждение создаёт неоплаченный заказ. Оплата пока недоступна.'}</p>
+          <p className="checkout-note">Окончательная сумма подтверждается при оформлении заказа.</p>
+          <p className="checkout-note">{WEBSITE_OZON_PAY_ENABLED ? 'После подтверждения суммы откроется страница оплаты Ozon.' : 'Заказ оформляется без онлайн-оплаты.'}</p>
         </section>
       </aside></fieldset>
     </>}

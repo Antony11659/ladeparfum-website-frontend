@@ -1,0 +1,79 @@
+.customer-info {
+  flex: 1;
+  display: grid;
+  align-content: start;
+  grid-template-areas: "breadcrumb" "navigation" "content";
+  gap: var(--space-4);
+  padding-block: var(--space-6) var(--space-8);
+}
+
+.customer-info-breadcrumb {
+  grid-area: breadcrumb;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+  color: var(--color-text-secondary);
+}
+
+.customer-info-nav { grid-area: navigation; align-self: start; padding: var(--space-3); }
+.customer-info-nav h2 { margin-bottom: var(--space-2); font-size: var(--text-base); }
+.customer-info-nav ul { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin: 0; padding: 0; }
+.customer-info-nav a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  color: var(--color-text);
+  text-decoration: none;
+  font-size: var(--text-small);
+}
+
+.customer-info-nav a:hover, .customer-info-nav [aria-current="page"] { color: var(--color-accent); border-color: var(--color-accent); }
+.customer-info-nav [aria-current="page"] { background: color-mix(in srgb, var(--color-primary) 16%, var(--color-card)); }
+.customer-info-nav svg, .customer-info-card svg, .customer-faq-item svg { width: 20px; height: 20px; color: var(--color-accent); }
+
+.customer-info-content { grid-area: content; min-width: 0; display: grid; gap: var(--space-4); }
+.customer-info-heading h1 { font: 400 clamp(30px, 5vw, 48px)/1.15 var(--serif); margin-bottom: var(--space-2); }
+.customer-info-heading p, .customer-info-card p, .customer-faq-item p { color: var(--color-text-secondary); }
+.customer-info-card { display: grid; gap: var(--space-2); padding: var(--space-4); }
+.customer-info-card h2 { display: flex; align-items: center; gap: var(--space-2); font-size: 18px; }
+.customer-info-steps { display: grid; gap: var(--space-2); margin: 0; padding-inline-start: var(--space-6); }
+.customer-info-steps li::marker { color: var(--color-accent); font-weight: var(--font-weight-semibold); }
+
+.customer-faq { display: grid; gap: var(--space-2); }
+.customer-faq-item { padding: 0; }
+.customer-faq-item:has([aria-expanded="true"]) { border-color: var(--color-accent); }
+.customer-faq-item h2 { font-size: var(--text-base); }
+.customer-faq-item button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 48px;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: transparent;
+  text-align: start;
+}
+.customer-faq-item button:hover, .customer-faq-item button[aria-expanded="true"] { color: var(--color-accent); }
+.customer-faq-item button:focus-visible { outline-offset: -3px; }
+.customer-faq-item p { padding: 0 var(--space-4) var(--space-4); }
+
+@media (min-width: 1024px) {
+  .customer-info {
+    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "navigation breadcrumb" "navigation content";
+    column-gap: var(--space-8);
+    padding-block: var(--space-8);
+  }
+  .customer-info-content { align-content: start; }
+  .customer-info-nav, .customer-info-card { padding: var(--space-6); }
+  .customer-info-nav ul { grid-template-columns: 1fr; }
+}
