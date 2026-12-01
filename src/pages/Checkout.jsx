@@ -4,6 +4,7 @@ import { useCart } from '../context/cartContext.js'
 import Icon from '../components/Icon.jsx'
 import CartItemImage from '../components/CartItemImage.jsx'
 import CartPromo from '../components/CartPromo.jsx'
+import { businessContacts } from '../config/businessInformation.js'
 import { fetchPerfumes, fetchPrices } from '../services/perfumeApi.js'
 import { calculateCartTotals, formatRubles, resolveCartLines } from '../services/cartPricing.js'
 import { deliveryConfigured, deliveryRequest, normalizeRussianPhone } from '../services/deliveryApi.js'
@@ -16,6 +17,8 @@ import './Cart.css'
 import './Checkout.css'
 
 const idle = { status: 'idle' }
+const requiresManualOrder = (code) => code === 'WEBSITE_PARCEL_MANUAL_ORDER_REQUIRED'
+const dynamicCheckout = import.meta.env.VITE_WEBSITE_DYNAMIC_CHECKOUT_ENABLED === 'true'
 const validCoordinates = (value) => typeof value?.latitude === 'number' && Number.isFinite(value.latitude) && Math.abs(value.latitude) <= 90 && typeof value.longitude === 'number' && Number.isFinite(value.longitude) && Math.abs(value.longitude) <= 180
 const validPaymentTotal = (total) => Number.isFinite(total) && total >= 0.005 && Number.isSafeInteger(Math.round(total * 100))
 
@@ -27,9 +30,10 @@ async function verifyPickup({ latitude, longitude }, signal) {
   return { status: 'success', point }
 }
 
-async function estimateDelivery({ phone, deliveryPointId, declaredValue }, signal) {
-  const result = await deliveryRequest('checkout', { phone, deliveryPointId, declaredValue }, signal)
-  if (result.available !== true) throw new Error('Доставка недоступна. Попробуйте другой адрес или повторите расчёт.')
+async function estimateDelivery({ phone, deliveryPointId, declaredValue, items, promoCode }, signal) {
+  const body = dynamicCheckout ? { phone, deliveryPointId, items, promoCode } : { phone, deliveryPointId, declaredValue }
+  const result = await deliveryRequest('checkout', body, signal)
+  if (result.available !== true || (dynamicCheckout && result.delivery?.parcelCalculationVersion !== 3)) throw new Error('Доставка недоступна. Попробуйте другой адрес или повторите расчёт.')
   if (typeof result.delivery?.customerDeliveryPrice !== 'number' || !Number.isFinite(result.delivery.customerDeliveryPrice) || result.delivery.customerDeliveryPrice < 0) throw new Error('Стоимость доставки недоступна. Повторите расчёт.')
   return { status: 'success', delivery: result.delivery }
 }
@@ -55,7 +59,7 @@ function useDeliveryPhase(key, request, delay, operations, generation) {
         const response = await request(input, controller.signal)
         if (isCurrent()) setResult({ ...response, input, attempt, version })
       } catch (error) {
-        if (isCurrent()) setResult({ status: 'error', message: error.message, input, attempt, version })
+        if (isCurrent()) setResult({ status: 'error', message: error.message, code: error.code, input, attempt, version })
       } finally {
         controllers.delete(controller)
       }
@@ -84,6 +88,7 @@ function recoverAttempt() {
 }
 
 function orderErrorMessage(error) {
+  if (requiresManualOrder(error.code)) return 'Для корзины свыше 1350 мл оформите заказ по телефону.'
   if (error.code === 'changed_checkout_data') return 'Данные изменились. Незавершённый запрос сохранён. Можно повторить только исходный запрос.'
   if (error.status === 400) return error.message
   if (error.status === 409) return error.code === 'ORDER_IN_PROGRESS' || error.code === 'IDEMPOTENCY_IN_PROGRESS'
@@ -138,7 +143,11 @@ function Checkout() {
   const deliveryPointId = pickup.point?.deliveryPointId
   const declaredValue = totals?.total
   const estimateKey = pickupKey && deliveryPointId != null && declaredValue !== undefined && promoReady
-    ? JSON.stringify({ phone: phoneValue, deliveryPointId, declaredValue, pickupKey, pricing: [cartItems, pricingMode, promo.activeCode, promo.validationStatus, promo.revision] })
+    ? JSON.stringify({
+        phone: phoneValue, deliveryPointId, declaredValue, pickupKey,
+        ...(dynamicCheckout && { items: cartItems.map(({ variantId, quantity }) => ({ variantId, quantity })), promoCode: promo.activeCode }),
+        pricing: [cartItems, pricingMode, promo.activeCode, promo.validationStatus, promo.revision],
+      })
     : null
   const [estimate, retryEstimate] = useDeliveryPhase(estimateKey, estimateDelivery, 0, operations, generation)
   const delivery = estimate.status === 'success' ? estimate.delivery : null
@@ -279,7 +288,10 @@ function Checkout() {
       } else {
         const payload = {
           customer: { name: name.trim(), phone: phoneValue, city: city.trim(), address: address.trim(), comment: comment.trim() || null },
-          delivery: { provider: 'ozon', deliveryPointId: String(pickup.point.deliveryPointId) },
+          delivery: {
+            provider: 'ozon', deliveryPointId: String(pickup.point.deliveryPointId),
+            ...(dynamicCheckout && { quoteMode: 'snapshot' }),
+          },
           items: cartItems.map(({ variantId, quantity }) => ({ variantId, quantity })),
           promoCode: promo.validationStatus === 'success' ? promo.activeCode : null,
         }
@@ -304,7 +316,7 @@ function Checkout() {
     } catch (error) {
       if (lifetime.signal.aborted) return
       setPending(recoverAttempt())
-      setOrderState({ status: 'error', message: orderErrorMessage(error), retryAfter: error.retryAfter })
+      setOrderState({ status: 'error', message: orderErrorMessage(error), code: error.code, retryAfter: error.retryAfter })
       submissionLock.current = false
       return
     } finally { orderController.current = null }
@@ -388,7 +400,7 @@ function Checkout() {
       <button type="button" className="store-button checkout-primary" disabled={submitting} onClick={() => submitOrder(true)}>ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС</button>
     </section>}
     {submitting && <p className="store-status store-status--loading checkout-feedback" role="status">Создаём заказ… Не закрывайте страницу.</p>}
-    {orderState.status === 'error' && <div className="cart-error" role="alert"><p>{orderState.message}</p>{orderState.retryAfter && <p>Подождите немного перед повторной попыткой.</p>}</div>}
+    {orderState.status === 'error' && <div className="cart-error" role="alert"><p>{orderState.message}</p>{requiresManualOrder(orderState.code) && <a className="cart-text-button" href={`tel:${businessContacts.phone.number}`}>Позвонить и заказать</a>}{orderState.retryAfter && <p>Подождите немного перед повторной попыткой.</p>}</div>}
     {!hasItems ? <div className="cart-empty"><h2>Ваша корзина пуста</h2><p>Добавьте ароматы, чтобы перейти к оформлению.</p><Link className="store-button checkout-primary" to="/catalog">ПЕРЕЙТИ В КАТАЛОГ</Link></div> : <>
       {storageError && <p className="cart-error" role="alert">Не удалось сохранить корзину в браузере.</p>}
       <fieldset className="checkout-layout checkout-fields" disabled={submitting}><div className="checkout-details">
@@ -448,7 +460,9 @@ function Checkout() {
             {estimate.status === 'loading' && <p className="checkout-note" role="status">Рассчитываем стоимость доставки…</p>}
             {estimate.status === 'error' && <>
               {stateMessage(estimate)}
-              <button type="button" className="cart-text-button" onClick={retryEstimate}>Повторить расчёт доставки</button>
+              {requiresManualOrder(estimate.code)
+                ? <a className="cart-text-button" href={`tel:${businessContacts.phone.number}`}>Позвонить и заказать</a>
+                : <button type="button" className="cart-text-button" onClick={retryEstimate}>Повторить расчёт доставки</button>}
             </>}
             {delivery && <div className="checkout-delivery" role="status"><p>Доставка доступна</p>{Number.isFinite(delivery.estimatedDeliveryDays) && <p>Ориентировочный срок: {delivery.estimatedDeliveryDays} дн.</p>}<p>Стоимость доставки: {formatRubles(delivery.customerDeliveryPrice)}</p></div>}
           </fieldset>

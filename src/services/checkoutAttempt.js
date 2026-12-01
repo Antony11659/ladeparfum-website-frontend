@@ -33,7 +33,8 @@ function validPayload(payload) {
   return shape(customer, ['name', 'phone', 'city', 'address'], ['messenger', 'comment'])
     && ['name', 'phone', 'city', 'address'].every((key) => text(customer[key]))
     && ['messenger', 'comment'].every((key) => !own(customer, key) || optionalText(customer[key]))
-    && shape(delivery, ['provider', 'deliveryPointId'])
+    && shape(delivery, ['provider', 'deliveryPointId'], ['quoteMode'])
+    && (!own(delivery, 'quoteMode') || delivery.quoteMode === 'snapshot')
     && delivery.provider === 'ozon' && text(delivery.deliveryPointId)
     && Array.isArray(items) && items.length > 0
     && Object.keys(items).length === items.length

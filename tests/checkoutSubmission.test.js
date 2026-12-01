@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFile, access } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import process from 'node:process'
 import { test } from 'node:test'
 import { bottleImages } from '../src/config/bottleImages.js'
 
@@ -8,7 +10,8 @@ import { bottleImages } from '../src/config/bottleImages.js'
 // through the normal Node resolution path (including NODE_PATH).
 let chromium
 try { ({ chromium } = createRequire(import.meta.url)('playwright')) } catch { /* Node-only environments skip browser tests. */ }
-const dist = new URL('../dist/', import.meta.url)
+const dist = process.env.LEGACY_CHECKOUT_DIST ? pathToFileURL(process.env.LEGACY_CHECKOUT_DIST + '/') : new URL('../dist/', import.meta.url)
+const dynamicDist = process.env.DYNAMIC_CHECKOUT_DIST ? pathToFileURL(process.env.DYNAMIC_CHECKOUT_DIST + '/') : null
 const storageKey = 'ladeparfum_checkout_attempt_v1'
 const cartKey = 'ladeparfum_cart_v1'
 const key = '12345678-1234-4123-8123-123456789abc'
@@ -29,6 +32,13 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     const context = await browser.newContext()
     t.after(() => context.close())
     const page = await context.newPage()
+    if (options.dist) await page.addInitScript(() => {
+      const originalFetch = window.fetch.bind(window)
+      window.fetch = (url, init) => {
+        if (!String(url).endsWith('/delivery/checkout')) return originalFetch(url, init)
+        return originalFetch(url, { ...init, signal: undefined })
+      }
+    })
     page.setDefaultTimeout(5000)
     if (options.timeout) await page.addInitScript(() => {
       const timeout = AbortSignal.timeout.bind(AbortSignal)
@@ -96,7 +106,7 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
       if (url.hostname === 'checkout.fixture.test') {
         const file = request.isNavigationRequest() ? 'index.html' : url.pathname.slice(1)
         try {
-          return await route.fulfill({ body: await readFile(new URL(file, dist)), contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html' })
+          return await route.fulfill({ body: await readFile(new URL(file, options.dist ?? dist)), contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html' })
         } catch { return route.fulfill({ status: 404, body: '' }) }
       }
       if (url.pathname === '/perfumes/') return route.fulfill({ json: [{ id: 1, name: 'Fixture', gender: 'U', brand: { name: 'Fixture' }, images: [], variants: [{ id: 1, volume_ml: 10 }] }] })
@@ -137,7 +147,7 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     await page.evaluate(({ cartKey, storageKey, options }) => {
       localStorage.setItem(cartKey, JSON.stringify(options.cart ?? [{ variantId: 1, quantity: 2 }]))
       if (options.pending !== undefined) localStorage.setItem(storageKey, typeof options.pending === 'string' ? options.pending : JSON.stringify(options.pending))
-    }, { cartKey, storageKey, options })
+    }, { cartKey, storageKey, options: { cart: options.cart, pending: options.pending } })
     await page.reload()
     const button = page.getByRole('button', { name: 'ПОДТВЕРДИТЬ ЗАКАЗ', exact: true })
     const recovery = page.getByRole('button', { name: 'ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС', exact: true })
@@ -368,8 +378,9 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     await discount.filter({ hasText: /^-400\s*₽$/ }).waitFor()
     await f.page.getByRole('link', { name: 'Оформить заказ', exact: true }).click()
     await f.page.waitForURL('**/checkout')
+    await f.page.getByRole('heading', { name: 'Оформление заказа', exact: true }).waitFor()
+    await input.waitFor({ state: 'detached' })
     await applied.waitFor()
-    assert.equal(await input.count(), 0)
     await discount.filter({ hasText: /^-400\s*₽$/ }).waitFor()
     await f.page.getByRole('link', { name: 'Вернуться в корзину' }).click()
     await applied.waitFor()
@@ -562,6 +573,59 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     assert.equal(f.estimates.length, 2)
     assert.equal(f.pickupChecks.length, 2)
     assert.equal(await f.button.isEnabled(), true)
+  })
+
+  await t.test('dynamic checkout sends the basket and promo, discards stale estimates and preserves the snapshot order mode', {
+    skip: !dynamicDist,
+  }, async () => {
+    const f = await fixture({ changeCart: true, dist: dynamicDist })
+    const quote = (customerDeliveryPrice = 0) => ({
+      success: true, available: true, delivery: { parcelCalculationVersion: 3, customerDeliveryPrice },
+    })
+    await f.fillContacts()
+    const firstEstimate = new Promise((resolve) => f.estimateReply(resolve))
+    await f.selectAddress()
+    const firstRoute = await firstEstimate
+    const nextEstimate = new Promise((resolve) => f.estimateReply(resolve))
+    await f.page.evaluate(() => window.updateFixtureCart(1, 3))
+    const nextRoute = await nextEstimate
+    assert.deepEqual(f.estimates.slice(0, 2), [
+      { phone: '+79991234567', deliveryPointId: 123, items: [{ variantId: 1, quantity: 2 }], promoCode: null },
+      { phone: '+79991234567', deliveryPointId: 123, items: [{ variantId: 1, quantity: 3 }], promoCode: null },
+    ])
+    await nextRoute.fulfill({ json: quote() })
+    await f.page.getByText('Доставка доступна', { exact: true }).waitFor()
+    const staleResponse = f.page.waitForResponse((response) => response.url().endsWith('/delivery/checkout'))
+    await firstRoute.fulfill({ json: quote(999) })
+    await (await staleResponse).finished()
+    assert.doesNotMatch(await f.page.locator('.checkout-delivery').innerText(), /999/)
+    const promoEstimate = new Promise((resolve) => f.estimateReply(resolve))
+    await f.page.getByLabel('Введите промокод', { exact: true }).fill('PROMO')
+    await f.page.getByRole('button', { name: 'Применить', exact: true }).click()
+    const promoRoute = await promoEstimate
+    assert.equal(f.estimates.at(-1).promoCode, 'PROMO')
+    assert.equal(await f.button.isDisabled(), true)
+    await promoRoute.fulfill({ json: quote() })
+    await f.page.getByText('Доставка доступна', { exact: true }).waitFor()
+    const submitted = f.page.waitForResponse((response) => new URL(response.url()).pathname === '/website/orders')
+    await f.button.click()
+    await submitted
+    assert.equal(JSON.parse(f.orders[0].body).delivery.quoteMode, 'snapshot')
+    assert.equal(JSON.parse(f.orders[0].body).promoCode, 'PROMO')
+  })
+
+  await t.test('oversized dynamic baskets offer manual phone ordering without submitting', { skip: !dynamicDist }, async () => {
+    const f = await fixture({ dist: dynamicDist })
+    f.estimateReply((route) => route.fulfill({ status: 400, json: {
+      success: false, code: 'WEBSITE_PARCEL_MANUAL_ORDER_REQUIRED',
+    } }))
+    await f.fillContacts()
+    await f.selectAddress()
+    const manual = f.page.getByRole('link', { name: 'Позвонить и заказать' })
+    await manual.waitFor()
+    assert.equal(await manual.getAttribute('href'), 'tel:+79771558524')
+    assert.equal(await f.button.isDisabled(), true)
+    assert.equal(f.orders.length, 0)
   })
 
   await t.test('a cart change refreshes only the estimate while checkout stays mounted', async () => {
