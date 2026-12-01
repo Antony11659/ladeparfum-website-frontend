@@ -58,7 +58,7 @@ export async function createWebsitePayment({ orderId, paymentAccessToken } = {})
 const paymentStatuses = new Set(['not_started', 'pending', 'processing', 'recovery_required', 'unavailable', 'paid'])
 const statusError = 'Не удалось проверить оплату'
 
-export async function getWebsitePaymentStatus({ orderId, paymentAccessToken } = {}) {
+export async function getWebsitePaymentStatus({ orderId, paymentAccessToken } = {}, { signal } = {}) {
   if (!WEBSITE_OZON_PAY_ENABLED || !ORDERS_BASE
     || !Number.isSafeInteger(orderId) || orderId <= 0 || !nonempty(paymentAccessToken)) {
     throw new WebsitePaymentError(statusError, 'validation')
@@ -66,13 +66,14 @@ export async function getWebsitePaymentStatus({ orderId, paymentAccessToken } = 
 
   let response
   let result
+  const timeout = AbortSignal.timeout(30000)
   try {
     response = await fetch(`${ORDERS_BASE}/orders/${orderId}/payment-status`, {
       method: 'GET',
       headers: { 'X-Website-Payment-Token': paymentAccessToken },
       cache: 'no-store',
       redirect: 'error',
-      signal: AbortSignal.timeout(30000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
     if (response.status === 200) result = await response.json()
   } catch {

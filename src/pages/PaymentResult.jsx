@@ -6,6 +6,10 @@ import { clearPaymentReturnContext, readPaymentReturnContext } from '../services
 
 import './PaymentResult.css'
 
+const POLL_INTERVAL_MS = 3000
+const POLL_LIMIT_MS = 120000
+const retryableStatuses = new Set(['pending', 'processing', 'error'])
+
 const presentations = {
   checking: {
     title: 'Проверяем оплату…',
@@ -63,12 +67,12 @@ const presentations = {
   },
 }
 
-async function checkPayment() {
+async function checkPayment(signal) {
   const context = readPaymentReturnContext()
   if (!context) return 'missing'
   try {
-    const status = await getWebsitePaymentStatus(context)
-    if (status === 'paid') clearPaymentReturnContext(context)
+    const status = await getWebsitePaymentStatus(context, { signal })
+    if (status === 'paid' && !signal.aborted) clearPaymentReturnContext(context)
     return status
   } catch (error) {
     return [401, 403].includes(error.status) ? 'authorization' : 'error'
@@ -77,24 +81,54 @@ async function checkPayment() {
 
 export default function PaymentResult() {
   const [status, setStatus] = useState(WEBSITE_OZON_PAY_ENABLED ? 'checking' : 'disabled')
-  const [attempt, setAttempt] = useState(0)
-  const request = useRef(null)
+  const [checking, setChecking] = useState(false)
+  const recheck = useRef(null)
 
   useEffect(() => {
     if (!WEBSITE_OZON_PAY_ENABLED) return
-    // Reuse the initial request when StrictMode replays the effect.
-    request.current ??= checkPayment()
-    let active = true
-    request.current.then((result) => { if (active) setStatus(result) })
-    return () => { active = false }
-  }, [attempt])
+    const page = new AbortController()
+    const polling = new AbortController()
+    const deadline = performance.now() + POLL_LIMIT_MS
+    let inFlight = false
 
-  function retry() {
-    if (!request.current || status === 'checking') return
-    request.current = null
-    setStatus('checking')
-    setAttempt(attempt + 1)
-  }
+    async function check(signal, manual = false) {
+      if (inFlight || signal.aborted) return
+      inFlight = true
+      setChecking(true)
+      if (manual) setStatus('checking')
+      const result = await checkPayment(signal)
+      inFlight = false
+      if (page.signal.aborted) return
+      setChecking(false)
+      if (signal.aborted) {
+        setStatus((current) => current === 'checking' ? 'error' : current)
+        return
+      }
+      setStatus(result)
+      if (!retryableStatuses.has(result)) stopPolling()
+    }
+
+    const interval = setInterval(() => {
+      if (performance.now() >= deadline) stopPolling()
+      else void check(polling.signal)
+    }, POLL_INTERVAL_MS)
+    const timeout = setTimeout(stopPolling, POLL_LIMIT_MS)
+
+    function stopPolling() {
+      clearInterval(interval)
+      clearTimeout(timeout)
+      polling.abort()
+    }
+
+    recheck.current = () => check(page.signal, true)
+    // Let StrictMode dispose of its first effect before starting the request.
+    queueMicrotask(() => { void check(polling.signal) })
+    return () => {
+      page.abort()
+      stopPolling()
+      recheck.current = null
+    }
+  }, [])
 
   const canRetry = !['paid', 'disabled', 'missing', 'authorization'].includes(status)
   const { title, description, icon = 'info', tone = 'neutral' } = presentations[status]
@@ -121,7 +155,7 @@ export default function PaymentResult() {
         <p className="payment-result-provider"><Icon name="shield" /> {status === 'paid' ? 'Способ оплаты: Ozon Pay' : 'Ozon Pay'}</p>
         <div className="payment-result-actions">
           {canRetry && (
-            <button className="store-button payment-result-primary" type="button" disabled={status === 'checking'} onClick={retry}>
+            <button className="store-button payment-result-primary" type="button" disabled={checking || status === 'checking'} onClick={() => recheck.current?.()}>
               Проверить статус оплаты
             </button>
           )}

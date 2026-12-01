@@ -24,7 +24,15 @@ export async function deliveryRequest(endpoint, body, signal) {
     if (signal?.aborted) throw error
     throw new Error(timeout.aborted ? 'Время ожидания истекло. Повторите попытку.' : 'Не удалось связаться со службой доставки. Повторите попытку.', { cause: error })
   }
-  if (!response.ok) throw new Error(`Сервис доставки недоступен (${response.status}). Повторите попытку.`)
+  if (!response.ok) {
+    if (endpoint === 'checkout' && response.status === 400) {
+      const error = await response.json().catch(() => null)
+      if (error?.code === 'WEBSITE_PARCEL_MANUAL_ORDER_REQUIRED') {
+        throw Object.assign(new Error('Для корзины свыше 1350 мл оформите заказ по телефону.'), { code: error.code })
+      }
+    }
+    throw new Error(`Сервис доставки недоступен (${response.status}). Повторите попытку.`)
+  }
   const result = await response.json()
   if (result?.success !== true) throw new Error('Сервис доставки не смог выполнить запрос. Повторите попытку.')
   return result

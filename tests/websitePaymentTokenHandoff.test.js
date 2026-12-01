@@ -327,6 +327,7 @@ test('checkout payment UI with all browser requests intercepted', {
           return route.abort()
         }
         const reply = statusReplies.shift()
+        if (typeof reply === 'function') return reply(route)
         if (reply === 'network') return route.abort('failed')
         return typeof reply === 'number'
           ? route.fulfill({ status: reply, json: { success: false, message: token } })
@@ -532,10 +533,99 @@ test('checkout payment UI with all browser requests intercepted', {
   const resultUrl = (path) => `https://checkout.fixture.test${path}`
   const storedContext = (page) => page.evaluate((key) => sessionStorage.getItem(key), returnKey)
   const heading = (page, text) => page.getByRole('heading', { name: text, exact: true })
+  async function pauseClock(page) {
+    const now = Date.now()
+    await page.clock.install({ time: now })
+    await page.clock.pauseAt(now + 1000)
+  }
+
+  await t.test('result polls pending and processing every three seconds, including after a network error', (subtest) => scenario(subtest, {
+    statusReplies: ['pending', 'network', 'processing', 'paid'],
+    async verify({ page, statusChecks }) {
+      await pauseClock(page)
+      await page.goto(resultUrl('/payment-success'))
+      await heading(page, 'Платёж обрабатывается').waitFor()
+      assert.equal(statusChecks.length, 1)
+      await page.clock.runFor(2999)
+      assert.equal(statusChecks.length, 1)
+      await page.clock.runFor(1)
+      await heading(page, 'Статус оплаты недоступен').waitFor()
+      assert.equal(statusChecks.length, 2)
+      assert.ok(await storedContext(page))
+      await page.clock.runFor(3000)
+      await heading(page, 'Платёж обрабатывается').waitFor()
+      assert.equal(statusChecks.length, 3)
+      await page.clock.runFor(3000)
+      await heading(page, 'Заказ оплачен!').waitFor()
+      assert.equal(await storedContext(page), null)
+      await page.clock.runFor(6000)
+      assert.equal(statusChecks.length, 4)
+    },
+  }))
+
+  for (const exit of ['deadline', 'navigation']) {
+    await t.test(`result stops polling and aborts a pending request on ${exit}`, (subtest) => {
+      let release
+      const held = new Promise((resolve) => { release = resolve })
+      subtest.after(release)
+      return scenario(subtest, {
+        statusReplies: ['pending', async (route) => {
+          await held
+          await route.abort().catch(() => {})
+        }, ...(exit === 'deadline' ? ['paid'] : [])],
+        async verify({ page, statusChecks }) {
+          await page.addInitScript((url) => {
+            const fetchRequest = window.fetch.bind(window)
+            window.fixtureStatusSignals = []
+            window.fetch = (input, init) => {
+              if (input === url) window.fixtureStatusSignals.push(init.signal)
+              return fetchRequest(input, init)
+            }
+          }, `${base}/orders/12/payment-status`)
+          await pauseClock(page)
+          await page.goto(resultUrl('/payment-success'))
+          await heading(page, 'Платёж обрабатывается').waitFor()
+          const nextRequest = page.waitForRequest(`${base}/orders/12/payment-status`)
+          await page.clock.fastForward(exit === 'deadline' ? 117000 : 3000)
+          await nextRequest
+          const retry = page.getByRole('button', { name: 'Проверить статус оплаты' })
+          assert.equal(await retry.isDisabled(), true)
+          await retry.evaluate((button) => button.click())
+          if (exit === 'deadline') {
+            await page.clock.runFor(2999)
+            assert.equal(await page.evaluate(() => window.fixtureStatusSignals[1].aborted), false)
+            await page.clock.runFor(1)
+          } else {
+            await page.clock.runFor(9000)
+            await page.evaluate(() => {
+              window.fixtureStatusSignals[1].addEventListener('abort', () => {
+                console.info('fixture status request aborted')
+              }, { once: true })
+            })
+            const aborted = page.waitForEvent('console', (message) => message.text() === 'fixture status request aborted')
+            await page.getByRole('main').getByRole('link', { name: 'Перейти в каталог' }).click()
+            await heading(page, 'Каталог ароматов').waitFor()
+            await aborted
+          }
+          assert.equal(await page.evaluate(() => window.fixtureStatusSignals[1].aborted), true)
+          await page.clock.runFor(9000)
+          assert.equal(await page.evaluate(() => window.fixtureStatusSignals.length), 2)
+          assert.equal(statusChecks.length, 2)
+          assert.ok(await storedContext(page))
+          if (exit === 'deadline') {
+            await retry.click()
+            await heading(page, 'Заказ оплачен!').waitFor()
+            assert.equal(statusChecks.length, 3)
+          }
+        },
+      })
+    })
+  }
 
   await t.test('success route verifies pending on load and refresh, then retries using GET only', (subtest) => scenario(subtest, {
     statusReplies: ['pending', 'pending', 503, 'network', 409, 'paid'],
     async verify({ page, statusChecks }) {
+      await pauseClock(page)
       await page.getByRole('link', { name: 'Проверить статус оплаты' }).click()
       assert.equal(new URL(page.url()).pathname, '/payment-success')
       await heading(page, 'Платёж обрабатывается').waitFor()
@@ -575,8 +665,10 @@ test('checkout payment UI with all browser requests intercepted', {
     await t.test(`failure route renders authoritative outcome ${reply}`, (subtest) => scenario(subtest, {
       statusReplies: [reply],
       async verify({ page, statusChecks }) {
+        await pauseClock(page)
         await page.goto(resultUrl('/payment-failed'))
         await heading(page, text).waitFor()
+        if (reply !== 'processing') await page.clock.runFor(6000)
         assert.equal(statusChecks.length, 1)
         assert.equal(Boolean(await storedContext(page)), reply !== 'paid')
       },
