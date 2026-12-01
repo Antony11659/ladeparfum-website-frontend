@@ -14,16 +14,26 @@ function ProductGallery({ product, volume }) {
   const referenceUrl = selectPerfumeImage(product.images)
   const bottleUrl = bottleImages[volume]
 
+  function handleTouchStart(event) {
+    const [touch] = event.touches
+    touchStart.current = event.touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : null
+  }
+
   function handleTouchEnd(event) {
-    if (touchStart.current === null) return
-    const distance = event.changedTouches[0].clientX - touchStart.current
-    if (Math.abs(distance) > 50) setSlide((current) => 1 - current)
+    const start = touchStart.current
     touchStart.current = null
+    if (!start) return
+    const [touch] = event.changedTouches
+    const horizontal = touch.clientX - start.x
+    const vertical = touch.clientY - start.y
+    if (Math.abs(horizontal) >= 50 && Math.abs(horizontal) > Math.abs(vertical)) {
+      setSlide(horizontal < 0 ? 1 : 0)
+    }
   }
 
   return (
     <section className="product-gallery" aria-label="Референс и флакон La De Parfum" aria-roledescription="карусель">
-      <div className="product-gallery-stage" onTouchStart={(event) => { touchStart.current = event.touches[0].clientX }} onTouchEnd={handleTouchEnd} onTouchCancel={() => { touchStart.current = null }}>
+      <div className="product-gallery-stage" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd} onTouchCancel={() => { touchStart.current = null }}>
         <figure hidden={slide !== 0} aria-label="Слайд 1 из 2">
           <div className="product-gallery-image">
             {referenceUrl && failedReference !== referenceUrl ? (
@@ -48,7 +58,10 @@ function ProductGallery({ product, volume }) {
         </figure>
       </div>
       <div className="product-gallery-navigation">
-        <button className="store-button store-button--secondary product-gallery-prev" type="button" aria-label="Предыдущий слайд" onClick={() => setSlide((current) => 1 - current)}><Icon name="arrow" /></button>
+        <button className="store-button store-button--secondary product-gallery-arrow product-gallery-prev" type="button" aria-label="Предыдущий слайд" onClick={() => setSlide((current) => 1 - current)}>
+          <Icon name="arrow" className="product-gallery-arrow-desktop" />
+          <Icon name="chevron" className="product-gallery-chevron" />
+        </button>
         <div className="product-gallery-current">
           <p className="product-gallery-mobile-label" aria-hidden="true">{slideLabels[slide]}</p>
           <div className="product-gallery-dots" role="group" aria-label="Выбор слайда">
@@ -57,7 +70,10 @@ function ProductGallery({ product, volume }) {
             ))}
           </div>
         </div>
-        <button className="store-button store-button--secondary" type="button" aria-label="Следующий слайд" onClick={() => setSlide((current) => 1 - current)}><Icon name="arrow" /></button>
+        <button className="store-button store-button--secondary product-gallery-arrow" type="button" aria-label="Следующий слайд" onClick={() => setSlide((current) => 1 - current)}>
+          <Icon name="arrow" className="product-gallery-arrow-desktop" />
+          <Icon name="chevron" className="product-gallery-chevron" />
+        </button>
       </div>
       <p className="product-gallery-position" aria-live="polite">{slide + 1} / 2 · {slideLabels[slide]}</p>
     </section>

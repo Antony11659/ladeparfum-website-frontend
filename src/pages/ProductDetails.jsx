@@ -119,7 +119,10 @@ function ProductDetailsContent({ id }) {
           </div>
           <div className="product-purchase">
             {volumes.length > 0 && <fieldset className="product-volumes">
-              <legend>Объём флакона La De Parfum</legend>
+              <legend>
+                <span className="product-volumes-desktop-label">Объём флакона La De Parfum</span>
+                <span className="product-volumes-mobile-label">Выберите объём</span>
+              </legend>
               {volumes.map((item) => <button key={item} className="store-button store-button--secondary" type="button"
                 aria-pressed={volume === item} disabled={!availableVolumes.includes(item)}
                 onClick={() => setSelectedVolume(item)}>{item} мл</button>)}
@@ -135,7 +138,9 @@ function ProductDetailsContent({ id }) {
                 <Icon name="check" /> В корзине
               </Link>
             ) : (
-              <button className="store-button product-cart-button" type="button" disabled={!canAddToCart} onClick={addToCart}>В корзину</button>
+              <button className="store-button product-cart-button" type="button" disabled={!canAddToCart} onClick={addToCart}>
+                <Icon name="bag" className="product-cart-bag" /> В корзину
+              </button>
             )}
             <p className="product-cart-note" role="status">{cartMessage}</p>
           </div>

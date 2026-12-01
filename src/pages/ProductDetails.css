@@ -164,6 +164,7 @@
 .product-gallery-navigation button { min-width: 44px; min-height: 44px; padding: var(--space-2); }
 .product-gallery-prev svg { transform: rotate(180deg); }
 .product-gallery-mobile-label { display: none; }
+.product-gallery-chevron, .product-volumes-mobile-label, .product-cart-bag { display: none; }
 .product-gallery-dots { display: flex; }
 .product-gallery-dots button { display: grid; place-items: center; border: 0; border-radius: var(--radius-control); background: transparent; }
 .product-gallery-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--color-control-border); }
@@ -181,21 +182,73 @@
   .product-details { padding-top: var(--space-2); }
   .product-back { margin-bottom: var(--space-2); }
   .product-details-layout { gap: var(--space-2); }
-  .product-heading h1 { margin-block: 2px; }
-  .product-purchase, .product-volumes { gap: var(--space-1); }
-  .product-volumes legend { margin-bottom: var(--space-1); }
+  .product-heading h1 {
+    font-size: clamp(34px, 9.5vw, 42px);
+    margin-block: var(--space-1) var(--space-2);
+  }
+  .product-purchase { gap: var(--space-2); }
+  .product-volumes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 64px), 1fr));
+    gap: var(--space-2);
+  }
+  .product-volumes legend { margin-bottom: var(--space-2); }
+  .product-volumes-desktop-label { display: none; }
+  .product-volumes-mobile-label { display: inline; }
   .product-volumes .store-button { padding-inline: var(--space-2); }
-  .product-details-price { line-height: 1.15; }
-  .product-cart-note:empty { margin-top: calc(-1 * var(--space-1)); }
+  .product-volumes .store-button:enabled:hover {
+    background: var(--color-surface-elevated);
+    color: var(--color-text);
+  }
+  .product-volumes .store-button[aria-pressed="true"],
+  .product-volumes .store-button[aria-pressed="true"]:enabled:hover {
+    background: color-mix(in srgb, var(--color-primary) 16%, var(--color-card));
+    color: var(--color-text);
+  }
+  .product-volumes .store-button[aria-pressed="true"]:enabled:active {
+    background: color-mix(in srgb, var(--color-primary) 24%, var(--color-card));
+  }
+  .product-details-price {
+    margin-top: var(--space-1);
+    font-size: 32px;
+    line-height: 1.15;
+  }
+  .product-cart-button { min-height: 54px; }
+  .product-cart-bag { display: block; width: 20px; height: 20px; }
+  .product-cart-note:empty { margin-top: calc(-1 * var(--space-2)); }
 
   .product-gallery {
-    width: min(100%, 440px);
-    padding: var(--space-1);
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
   }
   .product-gallery figcaption { display: none; }
-  .product-gallery-image { aspect-ratio: 5 / 4; max-height: 360px; }
+  .product-gallery-image {
+    width: 100%;
+    max-height: 350px;
+    border-radius: var(--radius-card);
+    background: transparent;
+  }
+  .product-gallery .product-gallery-stage > figure:first-child .product-gallery-image:has(> img) {
+    background-color: transparent;
+  }
+  .product-gallery .product-gallery-image > img {
+    width: auto;
+    max-width: 100%;
+    margin-inline: auto;
+    border-radius: var(--radius-card);
+  }
   .product-gallery-navigation { margin-top: var(--space-1); }
-  .product-gallery-current { display: grid; justify-items: center; }
+  .product-gallery-navigation .product-gallery-arrow {
+    border: 0;
+    background: transparent;
+    color: var(--color-text-secondary);
+  }
+  .product-gallery-navigation .product-gallery-arrow:enabled:hover { color: var(--color-accent); }
+  .product-gallery-arrow-desktop { display: none; }
+  .product-gallery-chevron { display: block; width: 18px; height: 18px; }
+  .product-gallery-current { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; }
   .product-gallery-mobile-label {
     display: block;
     font-size: var(--text-small);
@@ -203,7 +256,9 @@
     line-height: 1.2;
     text-align: center;
   }
-  .product-gallery-dots button { min-width: 26px; min-height: 24px; padding: 0; }
+  .product-gallery-dots button { padding: 0; }
+  .product-gallery-dots span { width: 6px; height: 6px; }
+  .product-gallery-dots button[aria-pressed="true"] span { width: 16px; border-radius: 999px; }
 }
 
 @media (min-width: 1024px) {
