@@ -1,6 +1,7 @@
 import { Link, matchPath, useLocation } from 'react-router-dom'
 import { useCart } from '../context/cartContext.js'
 import { useFavorites } from '../context/favoritesContext.js'
+import { useCustomerSession } from '../context/customerSessionContext.js'
 import Icon from './Icon.jsx'
 
 const items = [
@@ -10,11 +11,13 @@ const items = [
   { label: 'Корзина', icon: 'bag', to: '/cart', relatedPaths: ['/checkout', '/payment-success', '/payment-failed'] },
   { label: 'Профиль', icon: 'user', to: '/profile', relatedPaths: [
     '/profile/login',
-    ...(import.meta.env.DEV ? ['/profile/preview/:screen?'] : []),
+    '/profile/details',
   ] },
 ]
 
 function BottomNavigation() {
+  const { state } = useCustomerSession()
+  const authenticated = state === 'authenticated'
   const { cartCount } = useCart()
   const { favoritesCount } = useFavorites()
   const { pathname } = useLocation()
@@ -32,10 +35,11 @@ function BottomNavigation() {
             aria-label={isCart ? `Корзина, ${cartCount} шт.` : isFavorites ? `Избранное, ${favoritesCount} шт.` : undefined}>
             <span className="cart-navigation-icon">
               <Icon name={icon} />
+              {icon === 'user' && authenticated && <span className="customer-nav-status" aria-hidden="true" />}
               {isFavorites && favoritesCount > 0 && <span className="cart-badge favorites-badge" aria-hidden="true">{favoritesCount > 99 ? '99+' : favoritesCount}</span>}
               {isCart && cartCount > 0 && <span className="cart-badge" aria-hidden="true">{cartCount > 99 ? '99+' : cartCount}</span>}
             </span>
-            <span>{label}</span>
+            <span>{icon === 'user' && !authenticated ? 'Войти' : label}</span>
           </Link>
         )
       })}

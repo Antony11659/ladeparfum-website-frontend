@@ -35,34 +35,34 @@ export default function CustomerSessionProvider({ children }) {
     if (state !== 'checking') return
     const controller = new AbortController()
 
-    websiteAuthApi.session(token, controller.signal).then((authenticated) => {
+    websiteAuthApi.session(token, controller.signal).then((customer) => {
       if (controller.signal.aborted) return
-      if (authenticated) {
-        setSession({ state: 'authenticated', token })
+      if (customer) {
+        setSession((current) => ({ ...current, state: 'authenticated', customer }))
       } else {
         saveToken(null, token)
         setSession(signedOut)
       }
     }).catch(() => {
-      if (!controller.signal.aborted) setSession({ state: 'unverified', token })
+      if (!controller.signal.aborted) setSession((current) => ({ ...current, state: 'unverified' }))
     })
 
     return () => controller.abort()
   }, [state, token])
 
-  async function authenticate(credentials, register) {
+  async function authenticate(credentials, register, name) {
     if (operation.current || state === 'checking') return
     operation.current = true
     setPending(true)
     let registered = false
     try {
       if (register) {
-        await websiteAuthApi.register(credentials)
+        await websiteAuthApi.register(name ? { ...credentials, name } : credentials)
         registered = true
       }
       const newToken = await websiteAuthApi.login(credentials, token)
       const persisted = saveToken(newToken)
-      setSession({ state: 'authenticated', token: newToken, persisted })
+      setSession({ state: 'checking', token: newToken, persisted })
       return { authenticated: true }
     } catch (error) {
       return { error, registered }
@@ -86,12 +86,32 @@ export default function CustomerSessionProvider({ children }) {
     }
   }
 
+  async function updateName(name) {
+    if (operation.current || state !== 'authenticated') return false
+    operation.current = true
+    setPending(true)
+    try {
+      const customer = await websiteAuthApi.updateProfile(token, name)
+      setSession((current) => ({ ...current, customer }))
+      return true
+    } catch (error) {
+      if (error.status === 401) {
+        saveToken(null, token)
+        setSession(signedOut)
+      }
+      throw error
+    } finally {
+      operation.current = false
+      setPending(false)
+    }
+  }
+
   function retrySession() {
-    if (state === 'unverified' && !operation.current) setSession({ state: 'checking', token })
+    if (state === 'unverified' && !operation.current) setSession((current) => ({ ...current, state: 'checking' }))
   }
 
   return (
-    <CustomerSessionContext.Provider value={{ state, persisted: session.persisted, pending, authenticate, logout, retrySession }}>
+    <CustomerSessionContext.Provider value={{ state, customer: session.customer, updateName, persisted: session.persisted, pending, authenticate, logout, retrySession }}>
       {children}
     </CustomerSessionContext.Provider>
   )

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useCart } from '../context/cartContext.js'
 import { useFavorites } from '../context/favoritesContext.js'
+import { useCustomerSession } from '../context/customerSessionContext.js'
 import Icon from './Icon.jsx'
 
 import { catalogNavigation } from '../config/catalogNavigation.js'
@@ -13,6 +14,9 @@ const customerLinks = [
 ]
 
 function Header() {
+  const { state, customer } = useCustomerSession()
+  const authenticated = state === 'authenticated'
+  const accountLabel = authenticated ? customer.name || 'Профиль' : 'Войти'
   const { cartCount } = useCart()
   const { favoritesCount } = useFavorites()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -66,10 +70,12 @@ function Header() {
               onClick={() => setMenuOpen(false)}>
               <span className="header-customer-icon">
                 <Icon name={icon} />
+                {icon === 'user' && authenticated && <span className="customer-nav-status" aria-hidden="true" />}
                 {icon === 'heart' && favoritesCount > 0 && <span className="cart-badge favorites-badge" aria-hidden="true">{favoritesCount > 99 ? '99+' : favoritesCount}</span>}
                 {icon === 'bag' && cartCount > 0 && <span className="cart-badge" aria-hidden="true">{cartCount > 99 ? '99+' : cartCount}</span>}
               </span>
-              <span>{label}</span>
+              <span className={icon === 'user' ? 'header-account-label' : undefined}
+                title={icon === 'user' ? accountLabel : undefined}>{icon === 'user' ? accountLabel : label}</span>
             </NavLink>
           ))}
         </nav>

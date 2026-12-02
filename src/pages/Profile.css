@@ -93,3 +93,23 @@ a.profile-row:hover { color: var(--color-accent); }
   .profile-account { grid-template-columns: auto minmax(0, 1fr) auto; }
   .profile-account > .store-button { grid-column: auto; }
 }
+
+.profile-account--authenticated { grid-template-columns: auto minmax(0, 1fr) auto; }
+.profile-account--authenticated h2 { overflow-wrap: anywhere; }
+.profile-avatar { width: 52px; height: 52px; border-radius: 50%; font-size: 24px; }
+.profile-edit { color: var(--color-accent); }
+.profile-account-status-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  color: var(--color-success);
+  font-size: var(--text-small);
+}
+.profile-account-status-label > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.profile-logout { display: grid; justify-items: start; gap: var(--space-2); }

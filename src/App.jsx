@@ -7,7 +7,7 @@ import Catalog from './pages/Catalog.jsx'
 import { DeliveryAndPayment, Faq } from './pages/CustomerInformation.jsx'
 import { About, Contacts } from './pages/BusinessInformation.jsx'
 import { aboutInformation, contactsInformation, deliveryInformation, faqInformation } from './config/customerInformationNavigation.js'
-import Profile, { PhoneAuth } from './pages/Profile.jsx'
+import Profile, { PersonalDetails, PhoneAuth } from './pages/Profile.jsx'
 import CustomerSessionProvider from './context/CustomerSessionProvider.jsx'
 import Header from './components/Header.jsx'
 import Favorites from './pages/Favorites.jsx'
@@ -28,6 +28,7 @@ function Storefront() {
         <Route path="/perfume-finder" element={<PerfumeFinder />} />
         <Route path="/profile">
           <Route index element={<Profile />} />
+          <Route path="details" element={<PersonalDetails />} />
           <Route path="login" element={<PhoneAuth />} />
         </Route>
         <Route path={deliveryInformation.to} element={<DeliveryAndPayment />} />
