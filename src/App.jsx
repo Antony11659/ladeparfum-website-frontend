@@ -7,8 +7,8 @@ import Catalog from './pages/Catalog.jsx'
 import { DeliveryAndPayment, Faq } from './pages/CustomerInformation.jsx'
 import { About, Contacts } from './pages/BusinessInformation.jsx'
 import { aboutInformation, contactsInformation, deliveryInformation, faqInformation } from './config/customerInformationNavigation.js'
-import Profile, { PhoneLogin } from './pages/Profile.jsx'
-import { lazy, Suspense } from 'react'
+import Profile, { PhoneAuth } from './pages/Profile.jsx'
+import CustomerSessionProvider from './context/CustomerSessionProvider.jsx'
 import Header from './components/Header.jsx'
 import Favorites from './pages/Favorites.jsx'
 import PerfumeFinder from './pages/PerfumeFinder.jsx'
@@ -18,9 +18,7 @@ import BottomNavigation from './components/BottomNavigation.jsx'
 import './App.css'
 import './Storefront.css'
 
-const ProfilePreview = import.meta.env.DEV ? lazy(() => import('./pages/ProfilePreview.jsx')) : null
-
-function App() {
+function Storefront() {
   return (
     <BrowserRouter>
       <Header />
@@ -30,8 +28,7 @@ function App() {
         <Route path="/perfume-finder" element={<PerfumeFinder />} />
         <Route path="/profile">
           <Route index element={<Profile />} />
-          <Route path="login" element={<PhoneLogin />} />
-          {import.meta.env.DEV && <Route path="preview/:screen?" element={<Suspense fallback={<p className="section-shell" role="status">Загружаем макет…</p>}><ProfilePreview /></Suspense>} />}
+          <Route path="login" element={<PhoneAuth />} />
         </Route>
         <Route path={deliveryInformation.to} element={<DeliveryAndPayment />} />
         <Route path={faqInformation.to} element={<Faq />} />
@@ -50,4 +47,6 @@ function App() {
   )
 }
 
-export default App
+export default function App() {
+  return <CustomerSessionProvider><Storefront /></CustomerSessionProvider>
+}
