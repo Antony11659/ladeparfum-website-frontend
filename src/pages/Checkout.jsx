@@ -8,11 +8,11 @@ import { businessContacts } from '../config/businessInformation.js'
 import { fetchPerfumes, fetchPrices } from '../services/perfumeApi.js'
 import { calculateCartTotals, formatRubles, resolveCartLines } from '../services/cartPricing.js'
 import { deliveryConfigured, deliveryRequest, normalizeRussianPhone } from '../services/deliveryApi.js'
-import { createWebsiteOrder } from '../services/websiteOrdersApi.js'
+import { useCustomerSession } from '../context/customerSessionContext.js'
 import { createWebsitePayment, WEBSITE_OZON_PAY_ENABLED } from '../services/websitePaymentsApi.js'
 import { savePaymentReturnContext } from '../services/paymentReturnContext.js'
 import { validateOzonPaymentUrl } from '../services/ozonPaymentUrl.js'
-import { getPendingCheckoutAttempt, createOrReuseCheckoutAttempt, clearCheckoutAttempt } from '../services/checkoutAttempt.js'
+import { getPendingCheckoutAttempt, createOrReuseCheckoutAttempt, clearCheckoutAttempt, checkoutAttemptIdentityError } from '../services/checkoutAttempt.js'
 import './Cart.css'
 import './Checkout.css'
 
@@ -89,7 +89,10 @@ function recoverAttempt() {
 
 function orderErrorMessage(error) {
   if (requiresManualOrder(error.code)) return 'Для корзины свыше 1350 мл оформите заказ по телефону.'
+  if (error.code === 'unknown_checkout_identity') return 'Не удалось определить, кто оформлял заказ. Обратитесь в поддержку, чтобы проверить, был ли заказ создан.'
+  if (error.code === 'changed_checkout_identity') return 'Для повтора войдите в исходный аккаунт или выйдите из аккаунта, если оформляли заказ как гость.'
   if (error.code === 'changed_checkout_data') return 'Данные изменились. Незавершённый запрос сохранён. Можно повторить только исходный запрос.'
+  if (error.status === 401) return 'Сессия истекла. Войдите снова и повторите исходный запрос.'
   if (error.status === 400) return error.message
   if (error.status === 409) return error.code === 'ORDER_IN_PROGRESS' || error.code === 'IDEMPOTENCY_IN_PROGRESS'
     ? 'Заказ ещё обрабатывается. Повторите исходный запрос позже.'
@@ -99,6 +102,7 @@ function orderErrorMessage(error) {
 }
 
 function Checkout() {
+  const { checkoutSessionReady, checkoutCustomerId, submitCheckout } = useCustomerSession()
   const { cartItems, cartCount, storageError, clearCart } = useCart()
   const [data, setData] = useState({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -117,6 +121,8 @@ function Checkout() {
   const [addressAttempt, setAddressAttempt] = useState(0)
   const [deliveryRevision, setDeliveryRevision] = useState(0)
   const [pending, setPending] = useState(recoverAttempt)
+  const recoveryIdentityError = pending.attempt && (checkoutSessionReady || pending.attempt.customerId === undefined)
+    ? checkoutAttemptIdentityError(pending.attempt, checkoutCustomerId) : null
   const [orderState, setOrderState] = useState(idle)
   const [paymentState, setPaymentState] = useState(idle)
   const paymentLock = useRef(false)
@@ -153,7 +159,7 @@ function Checkout() {
   const delivery = estimate.status === 'success' ? estimate.delivery : null
   const preliminaryTotal = totals && delivery ? totals.total + delivery.customerDeliveryPrice : null
   const payableTotal = validPaymentTotal(preliminaryTotal)
-  const checkoutReady = Boolean(hasItems && data.status === 'success' && totals && lines.length === cartItems.length
+  const checkoutReady = Boolean(checkoutSessionReady && hasItems && data.status === 'success' && totals && lines.length === cartItems.length
     && cartItems.every((item) => Number.isSafeInteger(item.variantId) && item.variantId > 0 && Number.isSafeInteger(item.quantity) && item.quantity > 0)
     && eligible && cityValue && address.trim() && selected && pickup.status === 'success' && delivery
     && promoReady && suggestions.status !== 'loading' && pending.status === 'ready' && !submitting)
@@ -268,7 +274,7 @@ function Checkout() {
 
   async function submitOrder(recoverOriginal = false) {
     // React state updates alone do not prevent two clicks in the same tick.
-    if (submissionLock.current || orderState.status === 'success') return
+    if (!checkoutSessionReady || submissionLock.current || orderState.status === 'success') return
     if (!recoverOriginal && (!checkoutReady || promoTransition.current || estimate.version !== generation.current
       || (WEBSITE_OZON_PAY_ENABLED && !payableTotal))) return
     if (pending.status !== 'ready') return
@@ -295,14 +301,14 @@ function Checkout() {
           items: cartItems.map(({ variantId, quantity }) => ({ variantId, quantity })),
           promoCode: promo.validationStatus === 'success' ? promo.activeCode : null,
         }
-        saved = createOrReuseCheckoutAttempt(payload).attempt
+        saved = createOrReuseCheckoutAttempt(payload, checkoutCustomerId).attempt
       }
       setPending({ status: 'ready', attempt: saved })
       setOrderState({ status: 'loading' })
       const controller = new AbortController()
       orderController.current = controller
       // The helper has persisted the exact payload and UUID before this call.
-      confirmation = await createWebsiteOrder({ payload: saved.payload, idempotencyKey: saved.idempotencyKey, signal: controller.signal })
+      confirmation = await submitCheckout(saved, controller.signal)
       if (controller.signal.aborted || lifetime.signal.aborted) return
       amountChanged = approvedAmount !== null && formatRubles(confirmation.order.total) !== approvedAmount
       let cleanupWarning = false
@@ -397,7 +403,8 @@ function Checkout() {
       <h2>НЕЗАВЕРШЁННЫЙ ЗАПРОС</h2>
       <p>Сохранён исходный запрос. Повторная отправка использует те же данные и ключ, даже если форма или корзина изменились.</p>
       <p className="checkout-note">Имя, телефон и адрес хранятся в этом браузере для восстановления запроса. На общем устройстве они доступны другим пользователям и скриптам сайта.</p>
-      <button type="button" className="store-button checkout-primary" disabled={submitting} onClick={() => submitOrder(true)}>ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС</button>
+      {recoveryIdentityError && <p className="cart-error" role="alert">{orderErrorMessage({ code: recoveryIdentityError })}</p>}
+      <button type="button" className="store-button checkout-primary" disabled={submitting || !checkoutSessionReady || Boolean(recoveryIdentityError)} onClick={() => submitOrder(true)}>ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС</button>
     </section>}
     {submitting && <p className="store-status store-status--loading checkout-feedback" role="status">Создаём заказ… Не закрывайте страницу.</p>}
     {orderState.status === 'error' && <div className="cart-error" role="alert"><p>{orderState.message}</p>{requiresManualOrder(orderState.code) && <a className="cart-text-button" href={`tel:${businessContacts.phone.number}`}>Позвонить и заказать</a>}{orderState.retryAfter && <p>Подождите немного перед повторной попыткой.</p>}</div>}

@@ -233,6 +233,7 @@ test('checkout payment UI with all browser requests intercepted', {
   }
   const attempt = {
     version: 1, idempotencyKey: '12345678-1234-4123-8123-123456789abc',
+    customerId: null,
     createdAt: '2026-11-17T10:00:00.000Z',
     payload: {
       customer: { name: 'Fixture', phone: '+79991234567', city: 'City', address: 'Address' },

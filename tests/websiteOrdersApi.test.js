@@ -58,6 +58,17 @@ test('website order adapter: mocked requests only', async (t) => {
     controller.abort()
     assert.equal(options.signal.aborted, true)
   })
+  await t.test('signed-in legacy and snapshot requests attach the bearer only to headers', async () => {
+    for (const delivery of [payload.delivery, { ...payload.delivery, quoteMode: 'snapshot' }]) {
+      const body = { ...payload, delivery }
+      reply = async () => response(201, { success: true, order })
+      await createWebsiteOrder({ ...input, payload: body, token: 'fixture-session' })
+      const options = calls.at(-1)[1]
+      assert.equal(options.headers.Authorization, 'Bearer fixture-session')
+      assert.equal(options.headers['Idempotency-Key'], key)
+      assert.equal(options.body, JSON.stringify(body))
+    }
+  })
   await t.test('missing/invalid UUID rejected before fetch', async () => {
     for (const idempotencyKey of [undefined, '', 'not-a-uuid', ` ${key}`, key.replace('-8123-', '-7123-')]) {
       await failure({ payload, idempotencyKey }, { kind: 'validation', outcomeUnknown: false })

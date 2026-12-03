@@ -20,7 +20,9 @@ const payload = {
   delivery: { provider: 'ozon', deliveryPointId: '123' },
   items: [{ variantId: 1, quantity: 2 }], promoCode: null,
 }
-const savedAttempt = () => ({ version: 1, idempotencyKey: key, payload: structuredClone(payload), createdAt: '2026-11-17T10:00:00.000Z' })
+const accountId = '22345678-1234-4123-8123-123456789abc'
+const otherAccountId = '32345678-1234-4123-8123-123456789abc'
+const savedAttempt = (customerId = null) => ({ version: 1, customerId, idempotencyKey: key, payload: structuredClone(payload), createdAt: '2026-11-17T10:00:00.000Z' })
 const success = { success: true, order: { id: 12, orderNumber: 'WEB-FIXTURE', pricingMode: 'website', subtotal: 1900, deliveryPrice: 70, total: 1970, status: 'new' } }
 
 test('checkout submission (all browser requests intercepted)', { skip: !chromium }, async (t) => {
@@ -131,10 +133,16 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
         estimates.push(request.postDataJSON())
         return estimateReply(route)
       }
+      if (options.signedIn && url.pathname === '/website/auth/session') {
+        return route.fulfill({ json: { authenticated: true, customer: { id: options.accountId ?? accountId, name: null, phone: '+79990007990' } } })
+      }
       if (url.pathname === '/website/orders') {
         const stored = await page.evaluate((key) => localStorage.getItem(key), storageKey)
         // Assert persistence precedes HTTP, including serialization and key.
         const attempt = JSON.parse(stored)
+        assert.equal(request.headers().authorization, options.signedIn ? `Bearer ${options.token ?? 'fixture-session'}` : undefined)
+        assert.equal(attempt.customerId, options.signedIn ? options.accountId ?? accountId : null)
+        assert.ok(!stored.includes('fixture-session'))
         assert.equal(request.postData(), JSON.stringify(attempt.payload))
         assert.equal(request.headers()['idempotency-key'], attempt.idempotencyKey)
         orders.push({ body: request.postData(), key: request.headers()['idempotency-key'] })
@@ -146,8 +154,9 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     await page.goto('https://checkout.fixture.test/checkout')
     await page.evaluate(({ cartKey, storageKey, options }) => {
       localStorage.setItem(cartKey, JSON.stringify(options.cart ?? [{ variantId: 1, quantity: 2 }]))
+      if (options.signedIn) localStorage.setItem('ladeparfum_customer_session_v1', options.token ?? 'fixture-session')
       if (options.pending !== undefined) localStorage.setItem(storageKey, typeof options.pending === 'string' ? options.pending : JSON.stringify(options.pending))
-    }, { cartKey, storageKey, options: { cart: options.cart, pending: options.pending } })
+    }, { cartKey, storageKey, options: { cart: options.cart, pending: options.pending, signedIn: options.signedIn, token: options.token } })
     await page.reload()
     const button = page.getByRole('button', { name: 'ПОДТВЕРДИТЬ ЗАКАЗ', exact: true })
     const recovery = page.getByRole('button', { name: 'ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС', exact: true })
@@ -175,6 +184,17 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
       clientReply: (fn) => { clientReply = fn }, reply: (fn) => { orderReply = fn }, promoReply: (fn) => { promoReply = fn },
       pickupReply: (fn) => { pickupReply = fn }, estimateReply: (fn) => { estimateReply = fn },
     }
+  }
+
+  for (const [mode, build] of [['legacy', dist], ['snapshot', dynamicDist]]) {
+    await t.test(`signed-in ${mode} recovery uses the provider session and original attempt`, { skip: !build }, async () => {
+      const pending = savedAttempt(accountId)
+      if (mode === 'snapshot') pending.payload.delivery.quoteMode = 'snapshot'
+      const f = await fixture({ signedIn: true, pending, dist: build })
+      await f.recovery.click()
+      await f.page.getByRole('heading', { name: 'Заказ № WEB-FIXTURE создан' }).waitFor()
+      assert.deepEqual(f.orders, [{ body: JSON.stringify(pending.payload), key }])
+    })
   }
 
   await t.test('cart phone ordering links to the official number without submitting an order', async () => {
@@ -225,6 +245,34 @@ test('checkout submission (all browser requests intercepted)', { skip: !chromium
     await f.recovery.click()
     await f.page.getByRole('heading', { name: 'Заказ № WEB-FIXTURE создан' }).waitFor()
     assert.deepEqual(f.orders, [{ key, body: JSON.stringify(payload) }])
+  })
+
+  await t.test('same account recovers original checkout with replacement Bearer', async () => {
+    const f = await fixture({ pending: savedAttempt(accountId), signedIn: true, token: 'fixture-renewed', cart: [] })
+    await f.recovery.click()
+    await f.page.getByRole('heading', { name: 'Заказ № WEB-FIXTURE создан' }).waitFor()
+    assert.deepEqual(f.orders, [{ key, body: JSON.stringify(payload) }])
+  })
+
+  await t.test('recovery blocks identity changes and unbound legacy attempts before POST', async () => {
+    const legacy = savedAttempt()
+    delete legacy.customerId
+    for (const options of [
+      { pending: savedAttempt(), signedIn: true },
+      { pending: savedAttempt(accountId) },
+      { pending: savedAttempt(accountId), signedIn: true, accountId: otherAccountId },
+      { pending: legacy },
+      { pending: legacy, signedIn: true },
+    ]) {
+      const f = await fixture(options)
+      await f.ready()
+      const message = options.pending === legacy ? 'Не удалось определить, кто оформлял заказ.' : 'Для повтора войдите в исходный аккаунт'
+      await f.page.getByText(message, { exact: false }).waitFor()
+      assert.equal(await f.recovery.isDisabled(), true)
+      await f.button.click()
+      assert.deepEqual(f.orders, [])
+      assert.deepEqual(await f.page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey), options.pending)
+    }
   })
 
   await t.test('changed form cannot replace pending attempt; explicit recovery uses original', async () => {

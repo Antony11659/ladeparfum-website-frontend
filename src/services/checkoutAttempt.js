@@ -4,6 +4,8 @@
 // tokens or payment data. Clear only after a confirmed HTTP 201.
 const STORAGE_KEY = 'ladeparfum_checkout_attempt_v1'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+export const validCheckoutIdentity = (customerId) => customerId === null
+  || (typeof customerId === 'string' && UUID.test(customerId))
 const own = (value, key) => Object.hasOwn(value, key)
 const text = (value) => typeof value === 'string' && value.length > 0
 const optionalText = (value) => value === null || typeof value === 'string'
@@ -44,7 +46,8 @@ function validPayload(payload) {
 }
 
 function validAttempt(attempt) {
-  return shape(attempt, ['version', 'idempotencyKey', 'payload', 'createdAt'])
+  return shape(attempt, ['version', 'idempotencyKey', 'payload', 'createdAt'], ['customerId'])
+    && (!own(attempt, 'customerId') || validCheckoutIdentity(attempt.customerId))
     && attempt.version === 1 && typeof attempt.idempotencyKey === 'string' && UUID.test(attempt.idempotencyKey)
     && validPayload(attempt.payload) && typeof attempt.createdAt === 'string'
     && Number.isFinite(Date.parse(attempt.createdAt))
@@ -79,10 +82,19 @@ export function compareCheckoutAttemptPayload(attempt, payload) {
   return JSON.stringify(attempt.payload) === JSON.stringify(payload)
 }
 
-export function createOrReuseCheckoutAttempt(payload) {
+export function checkoutAttemptIdentityError(attempt, customerId) {
+  if (!own(attempt, 'customerId')) return 'unknown_checkout_identity'
+  if (!validCheckoutIdentity(customerId) || attempt.customerId !== customerId) return 'changed_checkout_identity'
+  return null
+}
+
+export function createOrReuseCheckoutAttempt(payload, customerId) {
+  if (!validCheckoutIdentity(customerId)) throw new CheckoutAttemptError('invalid_checkout_identity')
   const existing = getPendingCheckoutAttempt()
   if (!validPayload(payload)) throw new CheckoutAttemptError('invalid_payload')
   if (existing) {
+    const identityError = checkoutAttemptIdentityError(existing, customerId)
+    if (identityError) throw new CheckoutAttemptError(identityError)
     if (!compareCheckoutAttemptPayload(existing, payload)) throw new CheckoutAttemptError('changed_checkout_data')
     return { status: 'existing', attempt: copy(existing) }
   }
@@ -91,7 +103,7 @@ export function createOrReuseCheckoutAttempt(payload) {
     throw new CheckoutAttemptError('uuid_unavailable')
   }
   if (!UUID.test(idempotencyKey)) throw new CheckoutAttemptError('uuid_unavailable')
-  const attempt = { version: 1, idempotencyKey, payload: copy(payload), createdAt: new Date().toISOString() }
+  const attempt = { version: 1, idempotencyKey, customerId, payload: copy(payload), createdAt: new Date().toISOString() }
   const serialized = JSON.stringify(attempt)
   storageOperation((storage) => storage.setItem(STORAGE_KEY, serialized))
   if (storageOperation((storage) => storage.getItem(STORAGE_KEY)) !== serialized) {

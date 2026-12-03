@@ -24,7 +24,7 @@ function validationMessage(result) {
     : 'Проверьте данные заказа.'
 }
 
-export async function createWebsiteOrder({ payload, idempotencyKey, signal } = {}) {
+export async function createWebsiteOrder({ payload, idempotencyKey, signal, token } = {}) {
   if (typeof idempotencyKey !== 'string' || !UUID.test(idempotencyKey)) {
     throw new WebsiteOrderError('Требуется корректный ключ идемпотентности UUID.', { kind: 'validation' })
   }
@@ -44,7 +44,7 @@ export async function createWebsiteOrder({ payload, idempotencyKey, signal } = {
   try {
     response = await fetch(`${ORDERS_BASE}/orders`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, ...(token && { Authorization: `Bearer ${token}` }) },
       body,
       signal: requestSignal,
     })
@@ -61,7 +61,7 @@ export async function createWebsiteOrder({ payload, idempotencyKey, signal } = {
       status: response.status,
       code: typeof result?.code === 'string' ? result.code : typeof result?.error?.code === 'string' ? result.error.code : typeof result?.error === 'string' ? result.error : null,
       retryAfter: response.headers.get('Retry-After'),
-      outcomeUnknown: response.status !== 400 && response.status !== 409,
+      outcomeUnknown: ![400, 401, 409].includes(response.status),
     })
   }
   const order = result?.order
@@ -72,6 +72,6 @@ export async function createWebsiteOrder({ payload, idempotencyKey, signal } = {
       kind: 'invalid_response', status: response.status, outcomeUnknown: true,
     })
   }
-  const token = result.paymentAccessToken
-  return { order, paymentAccessToken: typeof token === 'string' && token.trim() ? token : null }
+  const paymentAccessToken = result.paymentAccessToken
+  return { order, paymentAccessToken: typeof paymentAccessToken === 'string' && paymentAccessToken.trim() ? paymentAccessToken : null }
 }

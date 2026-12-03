@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { CheckoutAttemptError, checkoutAttemptIdentityError, validCheckoutIdentity } from '../services/checkoutAttempt.js'
+import { createWebsiteOrder } from '../services/websiteOrdersApi.js'
 import { websiteAuthApi } from '../services/websiteAuthApi.js'
 import { CustomerSessionContext } from './customerSessionContext.js'
 
@@ -106,12 +108,22 @@ export default function CustomerSessionProvider({ children }) {
     }
   }
 
+  const checkoutCustomerId = state === 'signedOut' ? null : session.customer?.id
+  const checkoutSessionReady = !pending && (state === 'signedOut'
+    || (state === 'authenticated' && typeof checkoutCustomerId === 'string' && validCheckoutIdentity(checkoutCustomerId)))
+  function submitCheckout(attempt, signal) {
+    if (!checkoutSessionReady || operation.current) throw new Error('Customer session is pending')
+    const identityError = checkoutAttemptIdentityError(attempt, checkoutCustomerId)
+    if (identityError) throw new CheckoutAttemptError(identityError)
+    return createWebsiteOrder({ payload: attempt.payload, idempotencyKey: attempt.idempotencyKey, signal, token })
+  }
+
   function retrySession() {
     if (state === 'unverified' && !operation.current) setSession((current) => ({ ...current, state: 'checking' }))
   }
 
   return (
-    <CustomerSessionContext.Provider value={{ state, customer: session.customer, updateName, persisted: session.persisted, pending, authenticate, logout, retrySession }}>
+    <CustomerSessionContext.Provider value={{ checkoutSessionReady, checkoutCustomerId, submitCheckout, state, customer: session.customer, updateName, persisted: session.persisted, pending, authenticate, logout, retrySession }}>
       {children}
     </CustomerSessionContext.Provider>
   )
