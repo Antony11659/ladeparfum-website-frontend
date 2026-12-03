@@ -57,6 +57,21 @@ export const websiteAuthApi = {
   async updateProfile(token, name) {
     return readCustomer(await request('customer/profile', { method: 'PATCH', token, body: { name } }))
   },
+  async orders({ page, orderId }, token, signal) {
+    if (!token) throw new WebsiteAuthError(401)
+    const result = await request(orderId === undefined
+      ? `customer/orders?page=${page}&pageSize=20`
+      : `customer/orders/${orderId}`, { token, signal })
+    const validOrder = (order) => Number.isSafeInteger(order?.id) && order.id > 0
+      && typeof order.orderNumber === 'string' && Array.isArray(order.items) && Array.isArray(order.deliveries)
+    if (orderId !== undefined) {
+      if (!validOrder(result?.order) || result.order.id !== orderId) throw new WebsiteAuthError()
+    } else if (result?.page !== page || result.pageSize !== 20 || typeof result.hasMore !== 'boolean'
+      || !Array.isArray(result.orders) || !result.orders.every(validOrder)) {
+      throw new WebsiteAuthError()
+    }
+    return result
+  },
   logout: (token) => request('auth/logout', { method: 'POST', token, expectedStatus: 204 }),
 }
 

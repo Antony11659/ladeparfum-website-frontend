@@ -21,6 +21,8 @@ const accountItems = [
   { icon: 'location', title: 'Адреса доставки', description: 'Сохранённые адреса' },
 ]
 
+const authenticatedAccountPaths = { user: detailsPath, package: '/profile/orders' }
+
 const returnsItem = { icon: 'package', title: 'Возврат и обмен' }
 const supportItem = { icon: 'support', title: 'Служба поддержки' }
 const publicSupportItems = [deliveryInformation, faqInformation, returnsItem, { ...supportItem, to: contactsInformation.to }]
@@ -265,7 +267,7 @@ export default function Profile() {
         </p>}
       </section>
       <ProfileRows title="Аккаунт" items={authenticated
-        ? accountItems.map((item) => item.icon === 'user' ? { ...item, to: detailsPath } : item)
+        ? accountItems.map((item) => ({ ...item, to: authenticatedAccountPaths[item.icon] ?? item.to }))
         : accountItems} favoritesCount={favoritesCount} />
       <ProfileRows title="Помощь" items={publicSupportItems} />
       {authenticated && (

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckoutAttemptError, checkoutAttemptIdentityError, validCheckoutIdentity } from '../services/checkoutAttempt.js'
 import { createWebsiteOrder } from '../services/websiteOrdersApi.js'
 import { websiteAuthApi } from '../services/websiteAuthApi.js'
@@ -118,12 +118,37 @@ export default function CustomerSessionProvider({ children }) {
     return createWebsiteOrder({ payload: attempt.payload, idempotencyKey: attempt.idempotencyKey, signal, token })
   }
 
+  const loadOrders = useCallback(async (selection, signal) => {
+    try {
+      return await websiteAuthApi.orders(selection, token, signal)
+    } catch (error) {
+      if (error.status === 401 && !signal.aborted) {
+        saveToken(null, token)
+        setSession((current) => current.token === token ? signedOut : current)
+      }
+      throw error
+    }
+  }, [token])
+
+  const watchOrderSession = useCallback(() => {
+    function sync(event) {
+      if (event && event.key !== storageKey && event.key !== null) return
+      const stored = restoreSession()
+      setSession((current) => current.token === stored.token || (!event && current.persisted === false)
+        ? current : stored)
+    }
+
+    sync()
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+
   function retrySession() {
     if (state === 'unverified' && !operation.current) setSession((current) => ({ ...current, state: 'checking' }))
   }
 
   return (
-    <CustomerSessionContext.Provider value={{ checkoutSessionReady, checkoutCustomerId, submitCheckout, state, customer: session.customer, updateName, persisted: session.persisted, pending, authenticate, logout, retrySession }}>
+    <CustomerSessionContext.Provider value={{ checkoutSessionReady, checkoutCustomerId, submitCheckout, loadOrders, watchOrderSession, state, customer: session.customer, updateName, persisted: session.persisted, pending, authenticate, logout, retrySession }}>
       {children}
     </CustomerSessionContext.Provider>
   )

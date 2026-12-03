@@ -8,6 +8,7 @@ import { DeliveryAndPayment, Faq } from './pages/CustomerInformation.jsx'
 import { About, Contacts } from './pages/BusinessInformation.jsx'
 import { aboutInformation, contactsInformation, deliveryInformation, faqInformation } from './config/customerInformationNavigation.js'
 import Profile, { PersonalDetails, PhoneAuth } from './pages/Profile.jsx'
+import OrderPreview from './pages/orderPreview/OrderPreview.jsx'
 import CustomerSessionProvider from './context/CustomerSessionProvider.jsx'
 import Header from './components/Header.jsx'
 import Favorites from './pages/Favorites.jsx'
@@ -30,6 +31,8 @@ function Storefront() {
           <Route index element={<Profile />} />
           <Route path="details" element={<PersonalDetails />} />
           <Route path="login" element={<PhoneAuth />} />
+          <Route path="orders" element={<OrderPreview />} />
+          <Route path="orders/:orderId" element={<OrderPreview />} />
         </Route>
         <Route path={deliveryInformation.to} element={<DeliveryAndPayment />} />
         <Route path={faqInformation.to} element={<Faq />} />

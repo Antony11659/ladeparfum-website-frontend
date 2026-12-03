@@ -12,6 +12,8 @@ const items = [
   { label: 'Профиль', icon: 'user', to: '/profile', relatedPaths: [
     '/profile/login',
     '/profile/details',
+    '/profile/orders',
+    '/profile/orders/:orderId',
   ] },
 ]
 

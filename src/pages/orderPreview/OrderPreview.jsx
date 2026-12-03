@@ -1,33 +1,64 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import Icon from '../../components/Icon.jsx'
 import CartItemImage from '../../components/CartItemImage.jsx'
+import { useCustomerSession } from '../../context/customerSessionContext.js'
 import { formatRubles } from '../../services/cartPricing.js'
-import { deliveryStages, detailExamples, orderStatuses, previewOrders } from './fixtures.js'
 import './OrderPreview.css'
 
-const preview = '/profile/preview'
-const history = `${preview}/orders`
-const details = `${preview}/order-details`
-const filters = { all: 'Все', active: 'Активные', completed: 'Завершённые' }
-const emptyMessages = { all: 'У вас пока нет заказов.', active: 'У вас пока нет активных заказов.', completed: 'У вас пока нет завершённых заказов.' }
+const ordersPath = '/profile/orders'
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
+const paymentStatuses = new Map([
+  ['confirmed', ['Оплачено', 'success']],
+  ['ready', ['Ожидает оплаты', 'warning']],
+  ['reserved', ['Оплата подготавливается', 'progress']],
+  ['unknown', ['Статус оплаты уточняется', 'warning']],
+  [null, ['Оплата не начата', 'warning']],
+])
+const orderPagePath = (page) => page === 1 ? ordersPath : `${ordersPath}?page=${page}`
+const displayPrice = (amount) => Number.isFinite(amount) ? formatRubles(amount) : '—'
 
-function OrderStatus({ status }) {
-  const { label, tone } = orderStatuses[status]
+function PaymentStatus({ state }) {
+  const [label, tone] = paymentStatuses.get(state) ?? ['Статус оплаты недоступен', 'warning']
   return <span className={`order-preview-status order-preview-status--${tone}`}>{label}</span>
+}
+
+function OrderHeading({ order }) {
+  const parsedDate = order.createdAt ? new Date(order.createdAt) : null
+  return <header className="order-preview-card-top">
+    <div>
+      <h2>Заказ № {order.orderNumber}</h2>
+      {parsedDate && Number.isFinite(parsedDate.getTime()) &&
+        <time className="order-preview-muted" dateTime={order.createdAt}>{dateFormat.format(parsedDate)}</time>}
+    </div>
+    <PaymentStatus state={order.paymentState} />
+  </header>
+}
+
+function ProductImage({ url, volume }) {
+  const [failedUrl, setFailedUrl] = useState(null)
+  if (typeof url !== 'string' || !url.startsWith('https://') || failedUrl === url) {
+    return <CartItemImage volume={volume} />
+  }
+  return <div className="cart-item-image">
+    <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailedUrl(url)} />
+  </div>
 }
 
 function Products({ products }) {
   return <ul className="order-preview-products">
-    {products.map((product) => (
-      <li key={`${product.name}-${product.volume}`}>
-        <CartItemImage volume={product.volume} />
+    {products.map((product, index) => (
+      <li key={`${product.variantId}-${index}`}>
+        <ProductImage url={product.imageUrl} volume={product.volumeMl} />
         <div>
-          <p className="order-preview-muted">{product.brand}</p>
-          <p>{product.name}</p>
-          <p className="order-preview-muted">{product.volume} мл · {product.quantity} шт.</p>
+          {product.brand && <p className="order-preview-muted">{product.brand}</p>}
+          <p>{product.name || 'Название товара недоступно'}</p>
+          <p className="order-preview-muted">
+            {product.volumeMl != null && `${product.volumeMl} мл · `}{product.quantity} шт.
+            {Number.isFinite(product.unitPrice) && ` · ${displayPrice(product.unitPrice)} за шт.`}
+          </p>
         </div>
-        <strong>{formatRubles(product.total)}</strong>
+        <strong>{displayPrice(product.lineTotal)}</strong>
       </li>
     ))}
   </ul>
@@ -36,54 +67,40 @@ function Products({ products }) {
 function AccountSidebar() {
   return <nav className="store-panel order-preview-sidebar" aria-label="Личный кабинет">
     <Link to="/profile"><Icon name="user" /> Профиль</Link>
-    <Link to={history} aria-current="location"><Icon name="package" /> Мои заказы</Link>
+    <Link to={ordersPath} aria-current="location"><Icon name="package" /> Мои заказы</Link>
     <Link to="/favorites"><Icon name="heart" /> Избранное</Link>
-    <Link to={`${preview}/personal`}><Icon name="user" /> Личные данные</Link>
-    <Link to={`${preview}/addresses`}><Icon name="location" /> Адреса доставки</Link>
+    <Link to="/profile/details"><Icon name="user" /> Личные данные</Link>
   </nav>
 }
 
-function PreviewMessage({ children, tone = 'neutral' }) {
-  return <div className="store-panel">
+function OrderMessage({ children, tone = 'neutral', action }) {
+  return <div className="store-panel order-preview-card">
     <p className={`store-status store-status--${tone}`} role={tone === 'error' ? 'alert' : 'status'}>{children}</p>
+    {action}
   </div>
 }
 
-function OrderHistory({ orders, params }) {
-  const requested = params.get('filter')
-  const filter = Object.hasOwn(filters, requested) ? requested : 'all'
-  const state = params.get('state')
-  const visible = orders.filter((order) => filter === 'all' || Boolean(order.completed) === (filter === 'completed'))
-  function filterPath(key) {
-    const search = new URLSearchParams(params)
-    search.set('filter', key)
-    return `${history}?${search}`
-  }
-
+function OrderHistory({ result }) {
+  const { orders, page, hasMore } = result
   return <>
-    <Link to="/profile">← В личный кабинет</Link>
-    <h1>Мои заказы</h1>
-    <nav className="order-preview-filters" aria-label="Фильтры заказов">
-      {Object.entries(filters).map(([key, title]) => (
-        <Link key={key} className="store-button store-button--secondary" to={filterPath(key)} aria-current={filter === key ? 'page' : undefined}>{title}</Link>
-      ))}
-    </nav>
-    {state === 'loading' ? <PreviewMessage tone="loading">Загружаем заказы…</PreviewMessage>
-      : state === 'error' ? <PreviewMessage tone="error">Не удалось загрузить заказы.</PreviewMessage>
-        : visible.length === 0 ? <PreviewMessage>{emptyMessages[filter]}</PreviewMessage>
-          : visible.map((order) => (
-            <article className="store-panel order-preview-card" key={order.number}>
-              <header className="order-preview-card-top">
-                <div><h2>Заказ № {order.number}</h2><p className="order-preview-muted">{order.date}</p></div>
-                <OrderStatus status={order.status} />
-              </header>
-              <Products products={order.products} />
-              <div className="order-preview-card-bottom">
-                <p>Итого <strong>{formatRubles(order.total)}</strong></p>
-                <Link className="store-button store-button--secondary" to={`${details}?order=${previewOrders.indexOf(order) + 1}&filter=${filter}`} aria-label={`Подробнее о заказе № ${order.number}`}>Подробнее</Link>
-              </div>
-            </article>
-          ))}
+    {orders.length === 0 && <OrderMessage>{page === 1 ? 'У вас пока нет заказов.' : 'На этой странице нет заказов.'}</OrderMessage>}
+    {orders.map((order) => (
+      <article className="store-panel order-preview-card" key={order.id}>
+        <OrderHeading order={order} />
+        <Products products={order.items} />
+        <div className="order-preview-card-bottom">
+          <p>Итого <strong>{displayPrice(order.total)}</strong></p>
+          <Link className="store-button store-button--secondary"
+            to={`${ordersPath}/${order.id}${page === 1 ? '' : `?page=${page}`}`}
+            aria-label={`Подробнее о заказе № ${order.orderNumber}`}>Подробнее</Link>
+        </div>
+      </article>
+    ))}
+    {(page > 1 || hasMore) && <nav className="order-preview-pagination" aria-label="Страницы заказов">
+      {page > 1 && <Link className="store-button store-button--secondary" to={orderPagePath(page - 1)}>Назад</Link>}
+      <span>Страница {page}</span>
+      {hasMore && page < 1000 && <Link className="store-button store-button--secondary" to={orderPagePath(page + 1)}>Далее</Link>}
+    </nav>}
   </>
 }
 
@@ -110,87 +127,89 @@ function NumberCopy({ number }) {
   </div>
 }
 
-function DeliveryTimeline({ order }) {
-  const { note } = orderStatuses[order.status]
-  return <section className="store-panel order-preview-card">
-    <h2>Отслеживание доставки</h2>
-    {note && <p className="order-preview-muted">{note}</p>}
-    {order.stage !== null && <ol className="order-preview-timeline">
-      {deliveryStages.map((stage, index) => {
-        const step = index === order.stage ? 'current' : index < order.stage ? 'complete' : 'future'
-        return <li key={stage} data-step={step} aria-current={step === 'current' ? 'step' : undefined}>
-          <span className="order-preview-marker">{step === 'complete' ? <Icon name="check" /> : index + 1}</span>
-          <div>
-            <span>{orderStatuses[stage].label}</span>
-            {step === 'current' && <p className="order-preview-current">Текущий статус</p>}
-          </div>
-        </li>
-      })}
-    </ol>}
-  </section>
-}
-
-function OrderDetails({ order, backTo }) {
-  let pickupDate = 'Дата доставки не подтверждена.'
-  if (order?.status === 'received') pickupDate = 'Заказ получен в пункте выдачи.'
-  else if (order?.status === 'ready') pickupDate = 'Заказ можно забрать в пункте выдачи.'
-  else if (order && deliveryStages.includes(order.status)) pickupDate = `Дата доставки: ${order.pickup.date}.`
-
+function OrderDetails({ order }) {
   return <>
-    <Link to={backTo}>← Мои заказы</Link>
-    <h1>Информация о заказе</h1>
-    {!order ? <PreviewMessage tone="error">Информация о заказе недоступна.</PreviewMessage> : <>
-      <section className="store-panel order-preview-card">
-        <header className="order-preview-card-top">
-          <div><h2>Заказ № {order.number}</h2><p className="order-preview-muted">{order.date}</p></div>
-          <OrderStatus status={order.status} />
-        </header>
-        <NumberCopy key={order.number} number={order.number} />
-      </section>
-      <DeliveryTimeline order={order} />
-      <section className="store-panel order-preview-card order-preview-pickup">
+    <section className="store-panel order-preview-card">
+      <OrderHeading order={order} />
+      <NumberCopy number={order.orderNumber} />
+    </section>
+    {order.deliveries.filter((delivery) => delivery.pickupPointName || delivery.pickupPointAddress).map((delivery, index) => (
+      <section key={index} className="store-panel order-preview-card order-preview-pickup">
         <span className="profile-icon"><Icon name="location" /></span>
-        <div><h2>Пункт выдачи Ozon</h2><p>{order.pickup.city}, {order.pickup.address}</p>
-          <p className="order-preview-muted">{pickupDate}</p></div>
+        <div>
+          <h2>{delivery.provider === 'ozon' ? 'Пункт выдачи Ozon' : 'Пункт выдачи'}</h2>
+          {delivery.pickupPointName && <p>{delivery.pickupPointName}</p>}
+          {delivery.pickupPointAddress && <p className="order-preview-muted">{delivery.pickupPointAddress}</p>}
+        </div>
       </section>
-      <section className="store-panel order-preview-card">
-        <h2>Товары</h2>
-        <Products products={order.products} />
-        <dl className="order-preview-totals">
-          <div><dt>Товары</dt><dd>{formatRubles(order.subtotal)}</dd></div>
-          <div><dt>Скидка</dt><dd>{formatRubles(order.discount ? -order.discount : 0)}</dd></div>
-          <div><dt>Доставка</dt><dd>{formatRubles(order.delivery)}</dd></div>
-          <div><dt>Итого</dt><dd><strong>{formatRubles(order.total)}</strong></dd></div>
-          <div><dt>Статус оплаты</dt><dd>{order.paid === null ? 'Уточняется' : order.paid ? 'Оплачено' : 'Ожидает оплаты'}</dd></div>
-          <div><dt>Способ оплаты</dt><dd>Ozon Pay</dd></div>
-        </dl>
-      </section>
-      <section className="store-panel order-preview-card">
-        <h2>Помощь с заказом</h2>
-        <p className="order-preview-muted">Связь с поддержкой появится позже.</p>
-      </section>
-    </>}
+    ))}
+    <section className="store-panel order-preview-card">
+      <h2>Товары</h2>
+      <Products products={order.items} />
+      <dl className="order-preview-totals">
+        <div><dt>Товары</dt><dd>{displayPrice(order.subtotal)}</dd></div>
+        <div><dt>Доставка</dt><dd>{displayPrice(order.deliveryPrice)}</dd></div>
+        <div><dt>Итого</dt><dd><strong>{displayPrice(order.total)}</strong></dd></div>
+      </dl>
+    </section>
   </>
 }
 
-export default function OrderPreview({ showDetails }) {
+function OrderRequest({ page, orderId, loadOrders }) {
+  const [request, setRequest] = useState(0)
+  const [result, setResult] = useState({ status: 'loading' })
+  const invalidOrder = orderId !== undefined && (!Number.isSafeInteger(orderId) || orderId < 1)
+
+  useEffect(() => {
+    if (invalidOrder) return
+    const controller = new AbortController()
+    loadOrders({ page, orderId }, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setResult({ status: 'success', value })
+    }).catch((error) => {
+      if (!controller.signal.aborted) setResult({ status: error.status === 404 ? 'notFound' : 'error' })
+    })
+    return () => controller.abort()
+  }, [invalidOrder, loadOrders, orderId, page, request])
+
+  if (invalidOrder || result.status === 'notFound') return <OrderMessage tone="error">Информация о заказе недоступна.</OrderMessage>
+  if (result.status === 'loading') return <OrderMessage tone="loading">{orderId === undefined ? 'Загружаем заказы…' : 'Загружаем заказ…'}</OrderMessage>
+  if (result.status === 'error') return <OrderMessage tone="error" action={
+    <button className="store-button store-button--secondary" type="button" onClick={() => {
+      setResult({ status: 'loading' })
+      setRequest((current) => current + 1)
+    }}>Попробовать снова</button>
+  }>{orderId === undefined ? 'Не удалось загрузить заказы.' : 'Не удалось загрузить заказ.'}</OrderMessage>
+  return orderId === undefined
+    ? <OrderHistory result={result.value} />
+    : <OrderDetails order={result.value.order} />
+}
+
+export default function OrderPreview() {
+  const { state, customer, pending, loadOrders, watchOrderSession, retrySession } = useCustomerSession()
+  const { orderId } = useParams()
   const [params] = useSearchParams()
-  const state = params.get('state')
-  const filter = params.get('filter')
-  const orderIndex = params.get('order') ?? '1'
-  const base = /^[1-3]$/.test(orderIndex) ? previewOrders[Number(orderIndex) - 1] : undefined
-  const stage = deliveryStages.indexOf(state)
-  const example = Object.hasOwn(detailExamples, state) ? detailExamples[state]
-    : stage >= 0 ? { status: state, stage } : {}
-  const order = base && state !== 'error' ? { ...base, ...example } : null
+  const candidatePage = Number(params.get('page'))
+  const page = Number.isInteger(candidatePage) && candidatePage >= 1 && candidatePage <= 1000 ? candidatePage : 1
+  const numericId = orderId === undefined ? undefined : (/^[1-9]\d*$/.test(orderId) ? Number(orderId) : NaN)
+  const signedIn = state === 'authenticated' && typeof customer?.id === 'string' && Boolean(customer.id)
+
+  useEffect(watchOrderSession, [watchOrderSession])
 
   return <main className="section-shell order-preview">
-    <AccountSidebar />
+    {signedIn && <AccountSidebar />}
     <div className="order-preview-content">
-      <p className="store-status store-status--warning">Макет заказа. Данные и этапы доставки демонстрационные.</p>
-      {showDetails
-        ? <OrderDetails order={order} backTo={Object.hasOwn(filters, filter) ? `${history}?filter=${filter}` : history} />
-        : <OrderHistory orders={state === 'empty' ? [] : previewOrders} params={params} />}
+      <Link to={orderId === undefined ? '/profile' : orderPagePath(page)}>
+        {orderId === undefined ? '← В личный кабинет' : '← Мои заказы'}
+      </Link>
+      <h1>{orderId === undefined ? 'Мои заказы' : 'Информация о заказе'}</h1>
+      {state === 'checking' || pending ? <OrderMessage tone="loading">Проверяем сессию…</OrderMessage>
+        : state === 'unverified' ? <OrderMessage tone="error" action={
+          <button className="store-button store-button--secondary" type="button" onClick={retrySession}>Проверить снова</button>
+        }>Не удалось проверить сессию.</OrderMessage>
+        : !signedIn ? <OrderMessage action={<Link className="store-button" to="/profile/login">Войти</Link>}>
+          Войдите в аккаунт, чтобы посмотреть заказы.
+        </OrderMessage>
+        : <OrderRequest key={`${customer.id}:${orderId ?? ''}:${page}`} orderId={numericId} page={page} loadOrders={loadOrders} />}
     </div>
   </main>
 }
