@@ -178,9 +178,10 @@ test('status adapter sends only GET and rejects mismatched IDs, unknown statuses
 })
 
 const returnKey = 'ladeparfum_payment_return_v1'
+const receiptKey = 'ladeparfum_paid_receipt_v1'
 
-test('return context stores only the capability, uses a one-hour age limit and clears matching context', async (t) => {
-  const { savePaymentReturnContext, readPaymentReturnContext, clearPaymentReturnContext } =
+test('return context stores only the capability, uses a one-hour age limit and replaces matching context with a scoped receipt', async (t) => {
+  const { savePaymentReturnContext, readPaymentReturnContext, recordPaidPaymentReturn, hasPaidPaymentReceipt, clearPaidPaymentReceipt } =
     await import('../src/services/paymentReturnContext.js')
   const entries = new Map()
   Object.defineProperty(globalThis, 'sessionStorage', {
@@ -191,16 +192,37 @@ test('return context stores only the capability, uses a one-hour age limit and c
       removeItem: (key) => entries.delete(key),
     },
   })
-  t.after(() => { delete globalThis.sessionStorage })
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: { state: { idx: 1 }, replaceState(state) { this.state = state } },
+  })
+  t.after(() => {
+    delete globalThis.sessionStorage
+    delete globalThis.history
+  })
   const now = Date.now()
   const clock = t.mock.method(Date, 'now', () => now)
   assert.equal(savePaymentReturnContext({ orderId: 12, paymentAccessToken: token, ...{ payLink: payment.payLink } }), true)
   const saved = readPaymentReturnContext()
   assert.deepEqual(saved, { orderId: 12, paymentAccessToken: token, createdAt: now })
-  clearPaymentReturnContext({ ...saved, paymentAccessToken: 'different' })
+  recordPaidPaymentReturn({ ...saved, paymentAccessToken: 'different' })
   assert.deepEqual(readPaymentReturnContext(), saved)
-  clearPaymentReturnContext(saved)
+  assert.equal(entries.has(receiptKey), false)
+  recordPaidPaymentReturn(saved)
   assert.equal(entries.has(returnKey), false)
+  assert.equal(hasPaidPaymentReceipt(), true)
+  const paidEntry = history.state
+  assert.equal(paidEntry.idx, 1)
+  assert.deepEqual(JSON.parse(entries.get(receiptKey)), { receiptId: paidEntry.paymentReceiptId, confirmedAt: now })
+  history.state = { idx: 2 }
+  assert.equal(hasPaidPaymentReceipt(), false)
+  history.state = paidEntry
+  clock.mock.mockImplementation(() => now + 15 * 60 * 1000)
+  assert.equal(hasPaidPaymentReceipt(), false)
+  clock.mock.mockImplementation(() => now)
+  clearPaidPaymentReceipt()
+  assert.equal(hasPaidPaymentReceipt(), false)
+  assert.equal(entries.has(receiptKey), false)
   assert.equal(savePaymentReturnContext({ orderId: -1, paymentAccessToken: token }), false)
   assert.equal(savePaymentReturnContext({ orderId: 12, paymentAccessToken: '' }), false)
   for (const invalid of ['{', JSON.stringify({ ...saved, customer: 'private' }), JSON.stringify({ ...saved, createdAt: now + 1 })]) {
@@ -315,6 +337,7 @@ test('checkout payment UI with all browser requests intercepted', {
         return route.fulfill({ status: 201, json: { success: true, order: { ...order, total }, ...(hasToken && { paymentAccessToken: token }) } })
       }
       if (request.url() === `${base}/orders/12/payment`) {
+        assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), receiptKey), null)
         payments.push(request)
         await holdPayment
         const status = retryPayment && payments.length > 1 ? 200 : outcome
@@ -348,6 +371,9 @@ test('checkout payment UI with all browser requests intercepted', {
     })
 
     await page.goto(checkoutUrl)
+    await page.evaluate((key) => sessionStorage.setItem(key, JSON.stringify({
+      receiptId: 'old-fixture-receipt', confirmedAt: Date.now(),
+    })), receiptKey)
     const recovery = page.getByRole('button', { name: 'ПОВТОРИТЬ ИСХОДНЫЙ ЗАПРОС' })
     const automatic = fresh && dist === enabledDist && hasToken && !orderFailure && formatRubles(total) === formatRubles(2050)
     const paymentSent = () => page.waitForRequest(`${base}/orders/12/payment`)
@@ -649,6 +675,11 @@ test('checkout payment UI with all browser requests intercepted', {
       assert.equal(await storedContext(page), null)
       assert.equal(await page.getByText(/Номер заказа|WEB-FIXTURE/).count(), 0)
       await page.reload()
+      await heading(page, 'Заказ оплачен!').waitFor()
+      assert.equal(statusChecks.length, 6)
+      const receipt = await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)), receiptKey)
+      assert.deepEqual(Object.keys(receipt).sort(), ['confirmedAt', 'receiptId'])
+      await page.goto(resultUrl('/payment-success?status=paid'))
       await heading(page, 'Не удалось проверить оплату').waitFor()
       assert.equal(statusChecks.length, 6)
     },

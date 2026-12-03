@@ -10,7 +10,7 @@ import { calculateCartTotals, formatRubles, resolveCartLines } from '../services
 import { deliveryConfigured, deliveryRequest, normalizeRussianPhone } from '../services/deliveryApi.js'
 import { useCustomerSession } from '../context/customerSessionContext.js'
 import { createWebsitePayment, WEBSITE_OZON_PAY_ENABLED } from '../services/websitePaymentsApi.js'
-import { savePaymentReturnContext } from '../services/paymentReturnContext.js'
+import { clearPaidPaymentReceipt, savePaymentReturnContext } from '../services/paymentReturnContext.js'
 import { validateOzonPaymentUrl } from '../services/ozonPaymentUrl.js'
 import { getPendingCheckoutAttempt, createOrReuseCheckoutAttempt, clearCheckoutAttempt, checkoutAttemptIdentityError } from '../services/checkoutAttempt.js'
 import './Cart.css'
@@ -102,14 +102,17 @@ function orderErrorMessage(error) {
 }
 
 function Checkout() {
-  const { checkoutSessionReady, checkoutCustomerId, submitCheckout } = useCustomerSession()
+  const { checkoutSessionReady, checkoutCustomerId, submitCheckout, customer } = useCustomerSession()
   const { cartItems, cartCount, storageError, clearCart } = useCart()
   const [data, setData] = useState({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [promo, setPromo] = useState({ pricingMode: 'website', activeCode: null, validationStatus: 'idle', revision: 0 })
   const pricingMode = promo.pricingMode
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
+  const contactCustomerId = customer?.id ?? null
+  const [contact, setContact] = useState({ customerId: contactCustomerId })
+  const contactMatches = contact.customerId === contactCustomerId
+  const name = (contactMatches ? contact.name : undefined) ?? (contactCustomerId ? customer.name ?? '' : '')
+  const phone = (contactMatches ? contact.phone : undefined) ?? (contactCustomerId ? customer.phone : '')
   const [comment, setComment] = useState('')
   const [contactTouched, setContactTouched] = useState({})
   const [client, setClient] = useState(idle)
@@ -118,6 +121,12 @@ function Checkout() {
   const [city, setCity] = useState('')
   const [selected, setSelected] = useState(null)
   const [suggestions, setSuggestions] = useState(idle)
+  if (!contactMatches) {
+    setContact({ customerId: contactCustomerId })
+    setContactTouched({})
+    setClient(idle)
+    setSuggestions(idle)
+  }
   const [addressAttempt, setAddressAttempt] = useState(0)
   const [deliveryRevision, setDeliveryRevision] = useState(0)
   const [pending, setPending] = useState(recoverAttempt)
@@ -236,7 +245,7 @@ function Checkout() {
       controller.abort()
       active.delete(controller)
     }
-  }, [hasItems, contactName, phoneValue, clientAttempt])
+  }, [hasItems, contactCustomerId, contactName, phoneValue, clientAttempt])
 
   useEffect(() => {
     if (!eligible || selected || address.trim().length < 2 || !deliveryConfigured) return
@@ -269,7 +278,7 @@ function Checkout() {
 
   function normalizePhoneOnBlur() {
     setContactTouched((current) => ({ ...current, phone: true }))
-    if (phoneValue && phoneValue !== phone) setPhone(phoneValue)
+    if (phoneValue && phoneValue !== phone) setContact((current) => ({ ...current, phone: phoneValue }))
   }
 
   async function submitOrder(recoverOriginal = false) {
@@ -337,6 +346,7 @@ function Checkout() {
     if (!WEBSITE_OZON_PAY_ENABLED || !paymentAccessToken || !validPaymentTotal(order.total)
       || !lifetime || lifetime.signal.aborted || paymentLock.current) return
     paymentLock.current = true
+    clearPaidPaymentReceipt()
     setPaymentState({ status: 'loading' })
     const context = {
       orderId: order.id,
@@ -415,13 +425,13 @@ function Checkout() {
           <form onSubmit={(event) => event.preventDefault()} noValidate>
             <label htmlFor="checkout-name">Ваше имя</label><input className="store-field" id="checkout-name" autoComplete="given-name" required maxLength={100} value={name} aria-invalid={Boolean(contactTouched.name && !contactName)} onBlur={() => setContactTouched((current) => ({ ...current, name: true }))} onChange={(event) => {
               const value = event.target.value
-              setName(value)
+              setContact((current) => ({ ...current, name: value }))
               if (value.trim() !== contactName) resetCustomerVerification()
             }} />
             {contactTouched.name && !contactName && <p className="checkout-field-error" role="alert">Введите ваше имя.</p>}
             <label htmlFor="checkout-phone">Телефон</label><input className="store-field" id="checkout-phone" type="tel" autoComplete="tel" inputMode="tel" placeholder="+7 (999) 123-45-67" required maxLength={24} value={phone} aria-invalid={Boolean(contactTouched.phone && !phoneValue)} onBlur={normalizePhoneOnBlur} onChange={(event) => {
               const value = event.target.value
-              setPhone(value)
+              setContact((current) => ({ ...current, phone: value }))
               if (normalizeRussianPhone(value) !== phoneValue) resetCustomerVerification()
             }} />
             {contactTouched.phone && !phoneValue && <p className="checkout-field-error" role="alert">Введите российский номер: +7 или 8 и ещё 10 цифр.</p>}

@@ -1,5 +1,7 @@
 // A tab-scoped capability readable by same-origin JavaScript.
 const KEY = 'ladeparfum_payment_return_v1'
+const RECEIPT_KEY = 'ladeparfum_paid_receipt_v1'
+const RECEIPT_MAX_AGE = 15 * 60 * 1000
 const MAX_AGE = 60 * 60 * 1000
 
 function validContext(value) {
@@ -34,11 +36,31 @@ export function readPaymentReturnContext() {
   return null
 }
 
-export function clearPaymentReturnContext(context) {
+export function recordPaidPaymentReturn(context) {
   try {
     const current = readPaymentReturnContext()
     if (current?.orderId === context.orderId
       && current.paymentAccessToken === context.paymentAccessToken
-      && current.createdAt === context.createdAt) sessionStorage.removeItem(KEY)
+      && current.createdAt === context.createdAt) {
+      sessionStorage.removeItem(KEY)
+      const receiptId = crypto.randomUUID()
+      history.replaceState({ ...history.state, paymentReceiptId: receiptId }, '')
+      sessionStorage.setItem(RECEIPT_KEY, JSON.stringify({ receiptId, confirmedAt: Date.now() }))
+    }
   } catch { /* A storage failure cannot invalidate the verified result. */ }
+}
+
+export function hasPaidPaymentReceipt() {
+  try {
+    const receiptId = history.state?.paymentReceiptId
+    if (!receiptId) return false
+    const receipt = JSON.parse(sessionStorage.getItem(RECEIPT_KEY))
+    const age = Date.now() - receipt?.confirmedAt
+    return receipt?.receiptId === receiptId
+      && Number.isSafeInteger(receipt.confirmedAt) && age >= 0 && age < RECEIPT_MAX_AGE
+  } catch { return false }
+}
+
+export function clearPaidPaymentReceipt() {
+  try { sessionStorage.removeItem(RECEIPT_KEY) } catch { /* Storage may be unavailable. */ }
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
 import { getWebsitePaymentStatus, WEBSITE_OZON_PAY_ENABLED } from '../services/websitePaymentsApi.js'
-import { clearPaymentReturnContext, readPaymentReturnContext } from '../services/paymentReturnContext.js'
+import { hasPaidPaymentReceipt, readPaymentReturnContext, recordPaidPaymentReturn } from '../services/paymentReturnContext.js'
 
 import './PaymentResult.css'
 
@@ -69,10 +69,10 @@ const presentations = {
 
 async function checkPayment(signal) {
   const context = readPaymentReturnContext()
-  if (!context) return 'missing'
+  if (!context) return hasPaidPaymentReceipt() ? 'paid' : 'missing'
   try {
     const status = await getWebsitePaymentStatus(context, { signal })
-    if (status === 'paid' && !signal.aborted) clearPaymentReturnContext(context)
+    if (status === 'paid' && !signal.aborted) recordPaidPaymentReturn(context)
     return status
   } catch (error) {
     return [401, 403].includes(error.status) ? 'authorization' : 'error'
