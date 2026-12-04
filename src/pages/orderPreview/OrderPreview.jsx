@@ -127,22 +127,39 @@ function NumberCopy({ number }) {
   </div>
 }
 
+function DeliveryDetails({ delivery }) {
+  const ozon = delivery.provider === 'ozon'
+  const registered = ozon && delivery.shipmentRegistered === true
+  const { pickupPointName, pickupPointAddress } = delivery
+  if (!registered && !pickupPointName && !pickupPointAddress) return null
+
+  return <section className="store-panel order-preview-card order-preview-pickup">
+    <span className="profile-icon" aria-hidden="true"><Icon name="location" /></span>
+    <div className="order-preview-delivery">
+      <div className="order-preview-delivery-heading">
+        <h2>{ozon ? 'Доставка Ozon' : 'Пункт выдачи'}</h2>
+        {registered && <span className="order-preview-status order-preview-status--progress">Отправление оформлено</span>}
+      </div>
+      {(pickupPointName || pickupPointAddress) && <div>
+        {ozon && <p className="order-preview-muted">Пункт выдачи</p>}
+        {pickupPointName && <p>{pickupPointName}</p>}
+        {pickupPointAddress && <p className="order-preview-muted">{pickupPointAddress}</p>}
+      </div>}
+      {registered && <div className="order-preview-delivery-app">
+        <p className="order-preview-muted">Подробное отслеживание и штрихкоды для получения доступны в приложении Ozon.</p>
+        <p className="order-preview-delivery-path">Ozon → Доставка → Заказы → Получения</p>
+      </div>}
+    </div>
+  </section>
+}
+
 function OrderDetails({ order }) {
   return <>
     <section className="store-panel order-preview-card">
       <OrderHeading order={order} />
       <NumberCopy number={order.orderNumber} />
     </section>
-    {order.deliveries.filter((delivery) => delivery.pickupPointName || delivery.pickupPointAddress).map((delivery, index) => (
-      <section key={index} className="store-panel order-preview-card order-preview-pickup">
-        <span className="profile-icon"><Icon name="location" /></span>
-        <div>
-          <h2>{delivery.provider === 'ozon' ? 'Пункт выдачи Ozon' : 'Пункт выдачи'}</h2>
-          {delivery.pickupPointName && <p>{delivery.pickupPointName}</p>}
-          {delivery.pickupPointAddress && <p className="order-preview-muted">{delivery.pickupPointAddress}</p>}
-        </div>
-      </section>
-    ))}
+    {order.deliveries.map((delivery, index) => <DeliveryDetails key={index} delivery={delivery} />)}
     <section className="store-panel order-preview-card">
       <h2>Товары</h2>
       <Products products={order.items} />

@@ -66,6 +66,10 @@
 .order-preview-copy p:empty { margin: 0; }
 
 .order-preview-pickup { grid-template-columns: auto minmax(0, 1fr); }
+.order-preview-delivery { display: grid; gap: var(--space-2); }
+.order-preview-delivery-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.order-preview-delivery-app { border-block-start: 1px solid var(--color-border); padding-block-start: var(--space-2); }
+.order-preview-delivery-path { color: var(--color-accent); font-size: var(--text-small); }
 .order-preview-totals { display: grid; gap: var(--space-2); margin: 0; }
 .order-preview-totals div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 .order-preview-totals dt { color: var(--color-text-secondary); }
