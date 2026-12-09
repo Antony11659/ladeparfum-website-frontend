@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
+import NewYearTheme from '../components/NewYearTheme.jsx'
 
 const artworkBase = 'https://s3.twcstorage.ru/60e59c86-e238-400b-be10-27c6edd6d9e1/LaDeParfum/Main%20Page/'
 const desktopArtwork = `${artworkBase}main-hero-desktop.png`
@@ -20,6 +21,7 @@ function HeroSection() {
           onError={() => setArtworkFailed(true)}
         />
       </picture>
+      <NewYearTheme placement="hero" />
       <div className="hero-copy">
         <p className="eyebrow">LA DE PARFUM COLLECTION</p>
         <h1 id="hero-title">Твой аромат.<br />Твой характер.</h1>

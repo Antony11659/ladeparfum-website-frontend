@@ -4,6 +4,7 @@ import { useCart } from '../context/cartContext.js'
 import { useFavorites } from '../context/favoritesContext.js'
 import { useCustomerSession } from '../context/customerSessionContext.js'
 import Icon from './Icon.jsx'
+import NewYearTheme from './NewYearTheme.jsx'
 
 import { catalogNavigation } from '../config/catalogNavigation.js'
 
@@ -49,6 +50,7 @@ function Header() {
         <Link className="brand" to="/" onClick={() => setMenuOpen(false)}>
           LA DE PARFUM
           <span>PERFUME COLLECTION</span>
+          <NewYearTheme placement="logo" />
         </Link>
         <nav id="header-navigation" className={`header-navigation${menuOpen ? ' is-open' : ''}`} aria-label="Категории каталога">
           {catalogNavigation.map((item) => (
