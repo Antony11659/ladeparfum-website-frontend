@@ -15,7 +15,7 @@ function CommunityPanel() {
     <section className="store-panel customer-info-card business-community">
       <h2><Icon name="gift" />Розыгрыши каждую неделю</h2>
       <p>Присоединяйтесь к нашему сообществу в Telegram. Новинки, специальные предложения и еженедельные розыгрыши парфюмерии!</p>
-      <p className="business-contact-detail">{username}</p>
+      <p className="business-contact-detail"><a href={url} target="_blank" rel="noopener noreferrer">{username}</a></p>
       <a className="store-button business-primary" href={url} target="_blank" rel="noopener noreferrer">Присоединиться к нам</a>
     </section>
   )

@@ -1,8 +1,8 @@
 export const businessContacts = {
-  telegramCommunity: { url: 'https://t.me/LaDePurfum', username: '@LaDePurfum' },
-  telegramSupport: { url: 'https://t.me/dmitry_sellerov', username: '@dmitry_sellerov' },
+  telegramCommunity: { url: 'https://t.me/anton_shur', username: '@anton_shur' },
+  telegramSupport: { url: 'https://t.me/anton_shur', username: '@anton_shur' },
   maxSupport: { url: 'https://max.ru/u/f9LHodD0cOKnUwU8s3I3YEBkuznsvLIi7_zEeFfRbwXqJsr0YkeRSoMkL8g' },
-  phone: { number: '+79771558524', display: '+7 (977) 155-85-24' },
+  phone: { number: '+79661458034', display: '+7 (966) 145-80-34' },
 }
 
 const yandexOrganizationId = '32720818924'
