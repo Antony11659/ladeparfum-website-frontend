@@ -1,3 +1,4 @@
+import OrderTrackingGuide from '../components/OrderTrackingGuide.jsx'
 import { useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
@@ -49,6 +50,7 @@ export function DeliveryAndPayment() {
         <p>Получение заказов в доступных пунктах выдачи Ozon.</p>
         <p>Доступность доставки проверяется при оформлении заказа.</p>
       </InformationCard>
+      <OrderTrackingGuide />
       <InformationCard title="Стоимость доставки" icon="location">
         <p>Стоимость доставки рассчитывается индивидуально при оформлении заказа и отображается перед оплатой.</p>
       </InformationCard>

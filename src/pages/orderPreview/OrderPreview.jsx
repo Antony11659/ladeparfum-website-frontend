@@ -1,3 +1,4 @@
+import OrderTrackingGuide from '../../components/OrderTrackingGuide.jsx'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import Icon from '../../components/Icon.jsx'
@@ -127,9 +128,13 @@ function NumberCopy({ number }) {
   </div>
 }
 
+function isRegisteredOzonShipment(delivery) {
+  return delivery.provider === 'ozon' && delivery.shipmentRegistered === true
+}
+
 function DeliveryDetails({ delivery }) {
   const ozon = delivery.provider === 'ozon'
-  const registered = ozon && delivery.shipmentRegistered === true
+  const registered = isRegisteredOzonShipment(delivery)
   const { pickupPointName, pickupPointAddress } = delivery
   if (!registered && !pickupPointName && !pickupPointAddress) return null
 
@@ -145,10 +150,7 @@ function DeliveryDetails({ delivery }) {
         {pickupPointName && <p>{pickupPointName}</p>}
         {pickupPointAddress && <p className="order-preview-muted">{pickupPointAddress}</p>}
       </div>}
-      {registered && <div className="order-preview-delivery-app">
-        <p className="order-preview-muted">Подробное отслеживание и штрихкоды для получения доступны в приложении Ozon.</p>
-        <p className="order-preview-delivery-path">Ozon → Доставка → Заказы → Получения</p>
-      </div>}
+      {registered && <p className="order-preview-muted">Штрихкоды для получения доступны в приложении Ozon.</p>}
     </div>
   </section>
 }
@@ -160,6 +162,7 @@ function OrderDetails({ order }) {
       <NumberCopy number={order.orderNumber} />
     </section>
     {order.deliveries.map((delivery, index) => <DeliveryDetails key={index} delivery={delivery} />)}
+    {order.deliveries.some(isRegisteredOzonShipment) && <OrderTrackingGuide />}
     <section className="store-panel order-preview-card">
       <h2>Товары</h2>
       <Products products={order.items} />

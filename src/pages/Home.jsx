@@ -1,3 +1,6 @@
+import { Link } from 'react-router-dom'
+import { deliveryInformation } from '../config/customerInformationNavigation.js'
+import Icon from '../components/Icon.jsx'
 import HeroSection from '../sections/HeroSection.jsx'
 import BestsellersSection from '../sections/BestsellersSection.jsx'
 import PersonalSelection from '../sections/PersonalSelection.jsx'
@@ -10,6 +13,9 @@ function Home() {
   return (
     <main className="home" lang="ru">
       <HeroSection />
+      <Link className="section-shell tracking-link" to={`${deliveryInformation.to}#tracking`}>
+        <Icon name="package" />Как отследить заказ?<Icon name="arrow" />
+      </Link>
       <CategoriesSection />
       <ServiceBenefits />
       <BestsellersSection />

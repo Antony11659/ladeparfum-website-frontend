@@ -1,3 +1,4 @@
+import OrderTrackingGuide from '../components/OrderTrackingGuide.jsx'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Icon from '../components/Icon.jsx'
@@ -164,6 +165,7 @@ export default function PaymentResult() {
           </Link>
         </div>
       </section>
+      {status === 'paid' && <OrderTrackingGuide />}
     </main>
   )
 }

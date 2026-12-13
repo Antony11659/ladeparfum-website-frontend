@@ -5,6 +5,21 @@
   padding-block: var(--space-6) var(--space-8);
 }
 
+.payment-result:has(.tracking-guide) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+@media (max-width: 480px) {
+  .payment-result:has(.tracking-guide) {
+    padding-top: var(--space-3);
+    gap: var(--space-4);
+  }
+
+  .payment-result:has(.tracking-guide) .payment-result-card { gap: var(--space-2); }
+  .payment-result:has(.tracking-guide) .payment-result-icon { inline-size: 44px; block-size: 44px; }
+}
+
 .payment-result-card {
   display: grid;
   gap: var(--space-4);
